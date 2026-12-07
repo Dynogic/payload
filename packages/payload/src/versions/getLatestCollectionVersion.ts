@@ -6,6 +6,7 @@ import type { TypeWithVersion } from './types.js'
 import { combineQueries } from '../database/combineQueries.js'
 import { hasDraftsEnabled } from '../utilities/getVersionsConfig.js'
 import { appendVersionToQueryKey } from './drafts/appendVersionToQueryKey.js'
+import { recordReadVersionRev, revOf } from './readVersionRev.js'
 
 type Args = {
   config: SanitizedCollectionConfig
@@ -54,6 +55,9 @@ export const getLatestCollectionVersion = async <T extends TypeWithID = any>({
   }
 
   latestVersion.version.id = id
+
+  // Fork #134: the row's revision travels with the copy read, for the update's claim.
+  recordReadVersionRev(latestVersion.version, revOf(latestVersion as { rev?: unknown }))
 
   return latestVersion.version
 }

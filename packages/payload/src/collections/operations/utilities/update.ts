@@ -48,6 +48,7 @@ import {
   validateAllLocalesPublicationFlags,
 } from '../../../versions/allLocalesPublicationStatus.js'
 import { claimLatestVersion, releaseVersionClaim } from '../../../versions/claimLatestVersion.js'
+import { readVersionRevOf } from '../../../versions/readVersionRev.js'
 
 /**
  * Fork #133: how many times an update whose read version was superseded is run again before it
@@ -472,6 +473,7 @@ export const updateDocument = async <
         id,
         collection: collectionConfig,
         payload,
+        readRev: readVersionRevOf(docWithLocales),
         readUpdatedAt: docWithLocales.updatedAt,
         req,
       })

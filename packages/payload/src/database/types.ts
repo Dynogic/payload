@@ -488,6 +488,10 @@ export type UpdateVersionArgs<T extends JsonObject = JsonObject> = {
     latest?: boolean
     parent?: number | string
     publishedLocale?: string
+    /**
+     * Fork #134: the version row's revision, bumped by every in-place write of the row.
+     */
+    rev?: number
     updatedAt?: string
     version: T
   }

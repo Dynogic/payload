@@ -85,6 +85,18 @@ export const buildVersionCollectionFields = <T extends boolean = false>(
       },
     })
 
+    // Fork #134: this version row's revision. Every write that changes the row in place bumps it
+    // (Payload's own in-place writes, and a consumer's raw writes outside Payload, in the same
+    // atomic update), and an update's claim (#133) compares it with the revision it read, so a
+    // raw write that keeps the row's timestamps is still seen. Absent counts as 0.
+    fields.push({
+      name: 'rev',
+      type: 'number',
+      admin: {
+        disabled: true,
+      },
+    })
+
     if (hasAutosaveEnabled(collection)) {
       fields.push({
         name: 'autosave',

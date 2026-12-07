@@ -443,4 +443,191 @@ describe('Versions - an update is conditional on the version it read (#133)', ()
     })
     expect(Date.now() - startedAt).toBeLessThan(5_000)
   })
+
+  /**
+   * Fork #134: a write outside Payload (a consumer's raw update of the latest version row) that
+   * keeps every timestamp. It bumps the row's revision (`rev`) when `bump` is set, the contract a
+   * raw writer keeps; `version.updatedAt` and the row's `updatedAt` stay as they were.
+   */
+  const rawWrite = async (
+    slug: string,
+    id: number | string,
+    change: Record<string, unknown>,
+    { bump }: { bump: boolean },
+  ) => {
+    const { docs } = await payload.db.findVersions<Record<string, unknown>>({
+      collection: slug,
+      limit: 1,
+      pagination: false,
+      sort: '-updatedAt',
+      where: { and: [{ parent: { equals: id } }, { latest: { equals: true } }] },
+    })
+    const row = docs[0] as unknown as {
+      id: number | string
+      rev?: null | number
+      version: Record<string, unknown>
+    }
+    await payload.db.updateVersion({
+      id: row.id,
+      collection: slug,
+      versionData: {
+        ...(bump ? { rev: (row.rev ?? 0) + 1 } : {}),
+        updatedAt: null,
+        version: { ...row.version, ...change },
+      } as unknown as { version: Record<string, unknown> },
+    })
+  }
+
+  const latestRev = async (slug: string, id: number | string) => {
+    const { docs } = await payload.db.findVersions<Record<string, unknown>>({
+      collection: slug,
+      limit: 1,
+      pagination: false,
+      sort: '-updatedAt',
+      where: { and: [{ parent: { equals: id } }, { latest: { equals: true } }] },
+    })
+    const row = docs[0] as unknown as { rev?: null | number; updatedAt: string; version: any }
+    return { rev: row.rev ?? 0, updatedAt: row.updatedAt, versionUpdatedAt: row.version.updatedAt }
+  }
+
+  it('#134: a raw write that bumps the revision, landing inside a draft save, survives it', async () => {
+    const doc = await createDraft(`${Date.now()}-10`)
+    try {
+      landInside(draftCollectionSlug, 'rawInside', async () => {
+        await rawWrite(draftCollectionSlug, doc.id, { description: 'written raw' }, { bump: true })
+      })
+
+      const result = await payload.update({
+        id: doc.id,
+        collection: draftCollectionSlug,
+        context: { rawInside: true },
+        data: { radio: 'test' },
+        draft: true,
+      })
+
+      // Both: without the revision in the claim, A claimed the row the raw write changed (its
+      // timestamps unmoved) and wrote A's read description back over it.
+      expect(result.description).toBe('written raw')
+      expect(result.radio).toBe('test')
+      expect(hookRuns.rawInside).toBe(2)
+
+      const stored = await payload.findByID({
+        id: doc.id,
+        collection: draftCollectionSlug,
+        depth: 0,
+        draft: true,
+      })
+      expect(stored.description).toBe('written raw')
+      expect(stored.radio).toBe('test')
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('#134: a raw write that does NOT bump the revision is not seen (the raw writer contract)', async () => {
+    const doc = await createDraft(`${Date.now()}-11`)
+    try {
+      landInside(draftCollectionSlug, 'rawNoBump', async () => {
+        await rawWrite(draftCollectionSlug, doc.id, { description: 'written raw' }, { bump: false })
+      })
+
+      const result = await payload.update({
+        id: doc.id,
+        collection: draftCollectionSlug,
+        context: { rawNoBump: true },
+        data: { radio: 'test' },
+        draft: true,
+      })
+
+      // The timestamps did not move and neither did the revision: A's claim held, and A's read
+      // description was written back. A raw writer must bump `rev`.
+      expect(hookRuns.rawNoBump).toBe(1)
+      expect(result.description).not.toBe('written raw')
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('#134: a raw write inside a bulk draft update survives it (the bulk read carries the revision)', async () => {
+    const doc = await createDraft(`${Date.now()}-12`)
+    try {
+      landInside(draftCollectionSlug, 'rawBulk', async () => {
+        await rawWrite(
+          draftCollectionSlug,
+          doc.id,
+          { description: 'written raw in bulk' },
+          { bump: true },
+        )
+      })
+
+      const result = await payload.update({
+        collection: draftCollectionSlug,
+        context: { rawBulk: true },
+        data: { radio: 'test' },
+        draft: true,
+        where: { id: { equals: doc.id } },
+      })
+
+      expect(result.errors).toEqual([])
+      expect(hookRuns.rawBulk).toBe(2)
+
+      const stored = await payload.findByID({
+        id: doc.id,
+        collection: draftCollectionSlug,
+        depth: 0,
+        draft: true,
+      })
+      expect(stored.description).toBe('written raw in bulk')
+      expect(stored.radio).toBe('test')
+    } finally {
+      cleanup()
+    }
+  })
+
+  it('#134: a raw write inside an autosave written in place survives it, and the in-place write bumps the revision', async () => {
+    const doc = await payload.create({
+      collection: autosaveCollectionSlug,
+      data: { description: 'start', title: `autosave raw ${Date.now()}` },
+      draft: true,
+    })
+    try {
+      await payload.update({
+        id: doc.id,
+        autosave: true,
+        collection: autosaveCollectionSlug,
+        data: { description: 'autosaved once' },
+        draft: true,
+      })
+      const before = await latestRev(autosaveCollectionSlug, doc.id)
+
+      landInside(autosaveCollectionSlug, 'rawAutosave', async () => {
+        await rawWrite(autosaveCollectionSlug, doc.id, { json: { by: 'raw' } }, { bump: true })
+      })
+
+      await payload.update({
+        id: doc.id,
+        autosave: true,
+        collection: autosaveCollectionSlug,
+        context: { rawAutosave: true },
+        data: { description: 'autosaved by A' },
+        draft: true,
+      })
+
+      const stored = await payload.findByID({
+        id: doc.id,
+        collection: autosaveCollectionSlug,
+        depth: 0,
+        draft: true,
+      })
+      expect(stored.description).toBe('autosaved by A')
+      expect(stored.json).toEqual({ by: 'raw' })
+      expect(hookRuns.rawAutosave).toBe(2)
+
+      // The raw write (+1) and A's in-place write (+1), on the same row.
+      const after = await latestRev(autosaveCollectionSlug, doc.id)
+      expect(after.rev).toBe(before.rev + 2)
+    } finally {
+      cleanup()
+    }
+  })
 })

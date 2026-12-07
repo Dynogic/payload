@@ -3,6 +3,8 @@ import type { SanitizedGlobalConfig } from '../globals/config/types.js'
 import type { Payload } from '../index.js'
 import type { JsonObject, PayloadRequest } from '../types/index.js'
 
+import { revOf } from './readVersionRev.js'
+
 type Args<TData extends JsonObject> = {
   /**
    * Fork #133: the version this update claimed (`claimLatestVersion`). Only that version is
@@ -83,6 +85,9 @@ export async function updateLatestVersion<TData extends JsonObject>({
       createdAt: new Date(latestVersion.createdAt).toISOString(),
       latest: true,
       parent: id,
+      // Fork #134: an in-place write is a new revision of the row (a collection's: a global's
+      // versions carry no revision).
+      ...(collection ? { rev: revOf(latestVersion as { rev?: unknown }) + 1 } : {}),
       updatedAt: now,
       version: {
         ...versionData,

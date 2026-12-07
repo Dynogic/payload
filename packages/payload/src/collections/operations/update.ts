@@ -56,6 +56,7 @@ import { VersionClaimLost } from '../../versions/claimLatestVersion.js'
 import { appendVersionToQueryKey } from '../../versions/drafts/appendVersionToQueryKey.js'
 import { getQueryDraftsSort } from '../../versions/drafts/getQueryDraftsSort.js'
 import { getLatestCollectionVersion } from '../../versions/getLatestCollectionVersion.js'
+import { readVersionRevOf } from '../../versions/readVersionRev.js'
 import { buildAfterOperation } from './utilities/buildAfterOperation.js'
 import { buildBeforeOperation } from './utilities/buildBeforeOperation.js'
 import { copyDataWithFreshRowIDs } from './utilities/copyDataWithFreshRowIDs.js'
@@ -384,6 +385,33 @@ export const updateOperation = async <
         }
         let updatedDoc!: TransformCollectionWithSelect<TSlug, TSelect>
 
+        /** The document's latest version, read again (under the same `where` and access). */
+        const readLatest = async () => {
+          const fresh = await getLatestCollectionVersion<(typeof docs)[number]>({
+            id,
+            config: collectionConfig,
+            payload,
+            query: {
+              collection: collectionConfig.slug,
+              locale: locale!,
+              req,
+              where: combineQueries({ id: { equals: id } }, fullWhere),
+            },
+            req,
+          })
+          if (!fresh) {
+            throw new NotFound(req.t)
+          }
+          return fresh
+        }
+
+        // Fork #134: `queryDrafts` hands on each version's data alone, without its row's revision
+        // (`rev`), which the claim compares. The document is read once more through its latest
+        // version row, so the copy the hooks run over carries the revision it was read at.
+        if (readFromLatestVersion && readVersionRevOf(docWithLocales) === undefined) {
+          docWithLocales = await readLatest()
+        }
+
         for (let attempt = 0; ; attempt++) {
           try {
             const generatedFileData =
@@ -456,22 +484,7 @@ export const updateOperation = async <
             if (attempt >= VersionConflictRetries || req.file) {
               throw new VersionConflict()
             }
-            const fresh = await getLatestCollectionVersion<(typeof docs)[number]>({
-              id,
-              config: collectionConfig,
-              payload,
-              query: {
-                collection: collectionConfig.slug,
-                locale: locale!,
-                req,
-                where: combineQueries({ id: { equals: id } }, fullWhere),
-              },
-              req,
-            })
-            if (!fresh) {
-              throw new NotFound(req.t)
-            }
-            docWithLocales = fresh
+            docWithLocales = await readLatest()
           }
         }
 

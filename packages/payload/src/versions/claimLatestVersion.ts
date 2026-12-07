@@ -3,6 +3,7 @@ import type { Payload } from '../index.js'
 import type { JsonObject, PayloadRequest, Where } from '../types/index.js'
 
 import { hasDraftsEnabled } from '../utilities/getVersionsConfig.js'
+import { revOf } from './readVersionRev.js'
 
 /**
  * Fork #133: an update of a drafts document is conditional on the version it read.
@@ -16,6 +17,13 @@ import { hasDraftsEnabled } from '../utilities/getVersionsConfig.js'
  * claim on it), so of two writers that read the same version exactly one wins. The winner writes
  * its new version (which supersedes the claimed one); the loser gets `VersionClaimLost`, and the
  * operation re-runs on the fresh stored copy (`updateByID` / `update`).
+ *
+ * Fork #134: the claim also compares the row's revision (`rev`) with the one read. A write
+ * outside Payload (a consumer's raw update of the row) may change the version's data without
+ * moving its `updatedAt`; it bumps `rev` in the same atomic update instead, so the update that
+ * read the row before it loses its claim and re-runs over the fresh copy. Such a writer also
+ * waits out a live claim (its condition: the row is not the latest, or carries no live claim),
+ * so it never lands between a claim and the write it guards.
  */
 
 /** A claim older than this is stale: its writer died between its claim and its write. */
@@ -37,6 +45,7 @@ export type VersionClaim = {
 type LatestVersionRow = {
   claimedAt?: null | string
   id: number | string
+  rev?: null | number
   updatedAt?: string
   version?: { updatedAt?: string }
 }
@@ -48,7 +57,8 @@ const instant = (value: unknown): number =>
 
 /**
  * Claims the latest version of document `id`, provided it is still the version the update read
- * (`readUpdatedAt`, the read copy's `updatedAt`).
+ * (`readUpdatedAt`, the read copy's `updatedAt`) at the revision it read (`readRev`, #134; when
+ * `undefined` the read recorded none, and the revision is held only from this look on).
  *
  * Answers the claim, or `null` when there is nothing to claim (no drafts, no timestamps, or the
  * document has no latest version yet: the write goes ahead unconditionally, as before #133).
@@ -60,12 +70,14 @@ export async function claimLatestVersion({
   id,
   collection,
   payload,
+  readRev,
   readUpdatedAt,
   req,
 }: {
   collection: SanitizedCollectionConfig
   id: number | string
   payload: Payload
+  readRev?: number
   readUpdatedAt: unknown
   req?: PayloadRequest
 }): Promise<null | VersionClaim> {
@@ -87,7 +99,13 @@ export async function claimLatestVersion({
       limit: 1,
       pagination: false,
       req,
-      select: { claimedAt: true, latest: true, updatedAt: true, version: { updatedAt: true } },
+      select: {
+        claimedAt: true,
+        latest: true,
+        rev: true,
+        updatedAt: true,
+        version: { updatedAt: true },
+      },
       sort: '-updatedAt',
       where: { and: [{ parent: { equals: id } }, { latest: { equals: true } }] },
     })
@@ -99,6 +117,11 @@ export async function claimLatestVersion({
     }
 
     if (instant(latest.version?.updatedAt) !== read) {
+      throw new VersionClaimLost()
+    }
+
+    // #134: written after the read without a new timestamp (a raw write outside Payload).
+    if (readRev !== undefined && revOf(latest) !== readRev) {
       throw new VersionClaimLost()
     }
 
@@ -122,6 +145,10 @@ export async function claimLatestVersion({
         { latest: { equals: true } },
         { 'version.updatedAt': { equals: latest.version!.updatedAt } },
         { claimedAt: latest.claimedAt ? { equals: latest.claimedAt } : { equals: null } },
+        // #134: the revision as seen (absent stays absent: `null` matches a row without one).
+        {
+          rev: typeof latest.rev === 'number' ? { equals: latest.rev } : { equals: null },
+        },
       ],
     }
 
@@ -138,7 +165,8 @@ export async function claimLatestVersion({
     })
 
     if (!won) {
-      // Another writer claimed it (or superseded it) first: look again.
+      // Another writer claimed it (or superseded it), or a raw write bumped its revision, first:
+      // look again.
       continue
     }
 
