@@ -2,6 +2,7 @@ import type { SanitizedCollectionConfig } from '../collections/config/types.js'
 import type { SanitizedGlobalConfig } from '../globals/config/types.js'
 import type { CreateGlobalVersionArgs, CreateVersionArgs, Payload } from '../index.js'
 import type { JsonObject, PayloadRequest, SelectType } from '../types/index.js'
+import type { VersionClaim } from './claimLatestVersion.js'
 
 import { deepCopyObjectSimple } from '../index.js'
 import { getVersionsMax } from '../utilities/getVersionsConfig.js'
@@ -13,6 +14,11 @@ import { updateLatestVersion } from './updateLatestVersion.js'
 
 type Args<T extends JsonObject = JsonObject> = {
   autosave?: boolean
+  /**
+   * Fork #133: the version this update claimed. An in-place update (autosave, unpublish) writes
+   * only that version and clears its claim; a new version supersedes it.
+   */
+  claim?: null | VersionClaim
   collection?: SanitizedCollectionConfig
   docWithLocales: T
   draft?: boolean
@@ -40,6 +46,7 @@ export async function saveVersion<TData extends JsonObject = JsonObject>(
 export async function saveVersion<TData extends JsonObject = JsonObject>({
   id,
   autosave,
+  claim,
   collection,
   docWithLocales,
   draft,
@@ -73,6 +80,7 @@ export async function saveVersion<TData extends JsonObject = JsonObject>({
     if (unpublish || autosave) {
       result = await updateLatestVersion({
         id,
+        claimedVersionID: claim?.versionID,
         collection,
         global,
         now,

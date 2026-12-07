@@ -30,7 +30,11 @@ export const updateVersion: UpdateVersion = async function updateVersion(
     versions: true,
   })
 
-  const whereToUse = where || { id: { equals: id } }
+  // Fork #133: `id` with `where` is a conditional update of that one row.
+  const whereToUse =
+    where && id !== undefined && id !== null
+      ? { and: [{ id: { equals: id } }, where] }
+      : where || { id: { equals: id } }
   const fields = buildVersionCollectionFields(this.payload.config, collectionConfig)
 
   const flattenedFields = buildVersionCollectionFields(this.payload.config, collectionConfig, true)

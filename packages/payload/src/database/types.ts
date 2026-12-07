@@ -480,6 +480,10 @@ export type UpdateVersionArgs<T extends JsonObject = JsonObject> = {
   returning?: boolean
   select?: SelectType
   versionData: {
+    /**
+     * Fork #133: the update claim on a drafts document's latest version (`claimLatestVersion`).
+     */
+    claimedAt?: null | string
     createdAt?: string
     latest?: boolean
     parent?: number | string
@@ -490,7 +494,11 @@ export type UpdateVersionArgs<T extends JsonObject = JsonObject> = {
 } & (
   | {
       id: number | string
-      where?: never
+      /**
+       * Fork #133: with `id`, the row is updated only when it also matches `where` (a conditional
+       * update: nothing is updated, and `null` is returned, when it does not).
+       */
+      where?: Where
     }
   | {
       id?: never

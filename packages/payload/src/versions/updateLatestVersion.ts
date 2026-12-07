@@ -4,6 +4,11 @@ import type { Payload } from '../index.js'
 import type { JsonObject, PayloadRequest } from '../types/index.js'
 
 type Args<TData extends JsonObject> = {
+  /**
+   * Fork #133: the version this update claimed (`claimLatestVersion`). Only that version is
+   * updated in place, and its claim is cleared by the same write.
+   */
+  claimedVersionID?: number | string
   collection?: SanitizedCollectionConfig
   global?: SanitizedGlobalConfig
   id?: number | string
@@ -23,6 +28,7 @@ type Args<TData extends JsonObject> = {
  */
 export async function updateLatestVersion<TData extends JsonObject>({
   id,
+  claimedVersionID,
   collection,
   global,
   now,
@@ -62,10 +68,18 @@ export async function updateLatestVersion<TData extends JsonObject>({
     return undefined
   }
 
+  const isClaimed = claimedVersionID !== undefined && claimedVersionID !== null
+
+  if (isClaimed && String(latestVersion.id) !== String(claimedVersionID)) {
+    // Not the version this update claimed: a new version supersedes the claimed one instead.
+    return undefined
+  }
+
   const updateVersionArgs = {
     id: latestVersion.id,
     req,
     versionData: {
+      ...(isClaimed ? { claimedAt: null } : {}),
       createdAt: new Date(latestVersion.createdAt).toISOString(),
       latest: true,
       parent: id,

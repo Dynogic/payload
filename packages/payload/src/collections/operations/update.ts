@@ -6,7 +6,14 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 
 import type { AccessResult } from '../../config/types.js'
-import type { PayloadRequest, PopulateType, SelectType, Sort, Where } from '../../types/index.js'
+import type {
+  PayloadRequest,
+  PopulateType,
+  SelectType,
+  Sort,
+  TransformCollectionWithSelect,
+  Where,
+} from '../../types/index.js'
 import type {
   BulkOperationResult,
   Collection,
@@ -20,7 +27,7 @@ import { combineQueries } from '../../database/combineQueries.js'
 import { validateQueryPaths } from '../../database/queryValidation/validateQueryPaths.js'
 import { validateSortQuery } from '../../database/queryValidation/validateSortQuery.js'
 import { sanitizeWhereQuery } from '../../database/sanitizeWhereQuery.js'
-import { APIError } from '../../errors/index.js'
+import { APIError, NotFound, VersionConflict } from '../../errors/index.js'
 import { type CollectionSlug, type FindOptions } from '../../index.js'
 import { generateFileData } from '../../uploads/generateFileData.js'
 import {
@@ -45,13 +52,15 @@ import {
   validateAllLocalesPublicationFlags,
 } from '../../versions/allLocalesPublicationStatus.js'
 import { buildVersionCollectionFields } from '../../versions/buildCollectionFields.js'
+import { VersionClaimLost } from '../../versions/claimLatestVersion.js'
 import { appendVersionToQueryKey } from '../../versions/drafts/appendVersionToQueryKey.js'
 import { getQueryDraftsSort } from '../../versions/drafts/getQueryDraftsSort.js'
+import { getLatestCollectionVersion } from '../../versions/getLatestCollectionVersion.js'
 import { buildAfterOperation } from './utilities/buildAfterOperation.js'
 import { buildBeforeOperation } from './utilities/buildBeforeOperation.js'
 import { copyDataWithFreshRowIDs } from './utilities/copyDataWithFreshRowIDs.js'
 import { sanitizeSortQuery } from './utilities/sanitizeSortQuery.js'
-import { updateDocument } from './utilities/update.js'
+import { updateDocument, VersionConflictRetries } from './utilities/update.js'
 
 export type Arguments<TSlug extends CollectionSlug> = {
   autosave?: boolean
@@ -288,7 +297,12 @@ export const updateOperation = async <
 
     let docs
 
-    if (hasDraftsEnabled(collectionConfig) && (shouldSaveDraft || isTrashAttempt)) {
+    // Fork #133: a document read from its latest version is written only while that version is
+    // still the latest (`claimLatestVersion`), and read again and re-run when it is not.
+    const readFromLatestVersion =
+      hasDraftsEnabled(collectionConfig) && (shouldSaveDraft || isTrashAttempt)
+
+    if (readFromLatestVersion) {
       const versionsWhere = appendVersionToQueryKey(fullWhere)
 
       await validateQueryPaths({
@@ -339,8 +353,9 @@ export const updateOperation = async <
 
     const errors: BulkOperationResult<TSlug, TSelect>['errors'] = []
 
-    const processDocument = async (docWithLocales: (typeof docs)[number]) => {
-      const { id } = docWithLocales
+    const processDocument = async (readDoc: (typeof docs)[number]) => {
+      const { id } = readDoc
+      let docWithLocales = readDoc
       let documentTempFilePath: string | undefined
 
       try {
@@ -367,64 +382,98 @@ export const updateOperation = async <
           documentReq.file = documentFile
           documentReq.payloadUploadSizes = {}
         }
-        const generatedFileData =
-          sharedGeneratedFileData ??
-          (await generateFileData({
-            collection,
-            config,
-            data: mergeUploadDataWithDocument(bulkUpdateData, docWithLocales, {
-              locale:
-                locale === 'all' || !locale
-                  ? config.localization
-                    ? config.localization.defaultLocale
-                    : undefined
-                  : locale,
-              localizedProperties: getLocalizedUploadProperties(collectionConfig.flattenedFields),
-            }),
-            operation: 'update',
-            originalDoc: docWithLocales,
-            overwriteExistingFiles,
-            req: documentReq,
-            throwOnMissingFile: false,
-          }))
+        let updatedDoc!: TransformCollectionWithSelect<TSlug, TSelect>
 
-        const select = sanitizeSelect({
-          fields: collectionConfig.flattenedFields,
-          forceSelect: collectionConfig.forceSelect,
-          select: incomingSelect,
-        })
+        for (let attempt = 0; ; attempt++) {
+          try {
+            const generatedFileData =
+              sharedGeneratedFileData ??
+              (await generateFileData({
+                collection,
+                config,
+                data: mergeUploadDataWithDocument(bulkUpdateData, docWithLocales, {
+                  locale:
+                    locale === 'all' || !locale
+                      ? config.localization
+                        ? config.localization.defaultLocale
+                        : undefined
+                      : locale,
+                  localizedProperties: getLocalizedUploadProperties(
+                    collectionConfig.flattenedFields,
+                  ),
+                }),
+                operation: 'update',
+                originalDoc: docWithLocales,
+                overwriteExistingFiles,
+                req: documentReq,
+                throwOnMissingFile: false,
+              }))
 
-        // ///////////////////////////////////////////////
-        // Update document, runs all document level hooks
-        // ///////////////////////////////////////////////
-        let updatedDoc = await updateDocument({
-          id,
-          autosave,
-          collectionConfig,
-          config,
-          data: copyDataWithFreshRowIDs({
-            config,
-            data: generatedFileData.data,
-            existingDoc: docWithLocales,
-            fields: collectionConfig.fields,
-          }),
-          depth: depth!,
-          docWithLocales,
-          draftArg,
-          fallbackLocale: fallbackLocale!,
-          filesToUpload: generatedFileData.files,
-          locale: locale!,
-          overrideAccess: overrideAccess!,
-          overrideLock: overrideLock!,
-          payload,
-          populate,
-          publishAllLocales,
-          publishSpecificLocale,
-          req: documentReq,
-          select: select!,
-          showHiddenFields: showHiddenFields!,
-          unpublishAllLocales,
-        })
+            const select = sanitizeSelect({
+              fields: collectionConfig.flattenedFields,
+              forceSelect: collectionConfig.forceSelect,
+              select: incomingSelect,
+            })
+
+            // ///////////////////////////////////////////////
+            // Update document, runs all document level hooks
+            // ///////////////////////////////////////////////
+            updatedDoc = await updateDocument<TSlug, TSelect>({
+              id,
+              autosave,
+              claimReadVersion: readFromLatestVersion,
+              collectionConfig,
+              config,
+              data: copyDataWithFreshRowIDs({
+                config,
+                data: generatedFileData.data,
+                existingDoc: docWithLocales,
+                fields: collectionConfig.fields,
+              }),
+              depth: depth!,
+              docWithLocales,
+              draftArg,
+              fallbackLocale: fallbackLocale!,
+              filesToUpload: generatedFileData.files,
+              locale: locale!,
+              overrideAccess: overrideAccess!,
+              overrideLock: overrideLock!,
+              payload,
+              populate,
+              publishAllLocales,
+              publishSpecificLocale,
+              req: documentReq,
+              select: select!,
+              showHiddenFields: showHiddenFields!,
+              unpublishAllLocales,
+            })
+            break
+          } catch (error) {
+            if (!(error instanceof VersionClaimLost)) {
+              throw error
+            }
+            // A request carrying a file is never re-run (its file was processed for the first read).
+            if (attempt >= VersionConflictRetries || req.file) {
+              throw new VersionConflict()
+            }
+            const fresh = await getLatestCollectionVersion<(typeof docs)[number]>({
+              id,
+              config: collectionConfig,
+              payload,
+              query: {
+                collection: collectionConfig.slug,
+                locale: locale!,
+                req,
+                where: combineQueries({ id: { equals: id } }, fullWhere),
+              },
+              req,
+            })
+            if (!fresh) {
+              throw new NotFound(req.t)
+            }
+            docWithLocales = fresh
+          }
+        }
 
         // /////////////////////////////////////
         // Add collection property for auth collections

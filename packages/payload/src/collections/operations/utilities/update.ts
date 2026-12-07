@@ -47,8 +47,22 @@ import {
   hasAuthorizedAllLocalesPublicationStatus,
   validateAllLocalesPublicationFlags,
 } from '../../../versions/allLocalesPublicationStatus.js'
+import { claimLatestVersion, releaseVersionClaim } from '../../../versions/claimLatestVersion.js'
+
+/**
+ * Fork #133: how many times an update whose read version was superseded is run again before it
+ * fails with `VersionConflict`.
+ */
+export const VersionConflictRetries = 3
+
 export type SharedUpdateDocumentArgs<TSlug extends CollectionSlug> = {
   autosave: boolean
+  /**
+   * Fork #133: `docWithLocales` is the document's latest version as read for this update, so the
+   * write is conditional on it (`claimLatestVersion`): when a newer version was stored after the
+   * read, nothing is written and `VersionClaimLost` is thrown for the caller to re-run the update.
+   */
+  claimReadVersion?: boolean
   collectionConfig: SanitizedCollectionConfig
   config: SanitizedConfig
   data: DeepPartial<DataFromCollectionSlug<TSlug>>
@@ -90,6 +104,7 @@ export const updateDocument = async <
 >({
   id,
   autosave,
+  claimReadVersion = false,
   collectionConfig,
   config,
   data,
@@ -447,39 +462,63 @@ export const updateDocument = async <
   }
 
   // /////////////////////////////////////
-  // Update
+  // Claim the version this update read (fork #133)
   // /////////////////////////////////////
 
-  if (!isSavingDraft) {
-    // Ensure updatedAt date is always updated
-    dataToUpdate.updatedAt = new Date().toISOString()
-    result = await req.payload.db.updateOne({
-      id,
-      collection: collectionConfig.slug,
-      data: dataToUpdate,
-      locale,
-      req,
-    })
-  }
+  // Nothing is written before the claim: an update that lost its version throws here, and its
+  // caller re-runs it, hooks and all, over the version that superseded it.
+  const claim = claimReadVersion
+    ? await claimLatestVersion({
+        id,
+        collection: collectionConfig,
+        payload,
+        readUpdatedAt: docWithLocales.updatedAt,
+        req,
+      })
+    : null
 
-  // /////////////////////////////////////
-  // Create version
-  // /////////////////////////////////////
+  try {
+    // /////////////////////////////////////
+    // Update
+    // /////////////////////////////////////
 
-  if (collectionConfig.versions) {
-    result = await saveVersion({
-      id,
-      autosave,
-      collection: collectionConfig,
-      docWithLocales: result,
-      draft: isSavingDraft,
-      operation: 'update',
-      payload,
-      publishSpecificLocale,
-      req,
-      snapshot: snapshotToSave,
-      unpublish: unpublishAllLocales,
-    })
+    if (!isSavingDraft) {
+      // Ensure updatedAt date is always updated
+      dataToUpdate.updatedAt = new Date().toISOString()
+      result = await req.payload.db.updateOne({
+        id,
+        collection: collectionConfig.slug,
+        data: dataToUpdate,
+        locale,
+        req,
+      })
+    }
+
+    // /////////////////////////////////////
+    // Create version
+    // /////////////////////////////////////
+
+    if (collectionConfig.versions) {
+      result = await saveVersion({
+        id,
+        autosave,
+        claim,
+        collection: collectionConfig,
+        docWithLocales: result,
+        draft: isSavingDraft,
+        operation: 'update',
+        payload,
+        publishSpecificLocale,
+        req,
+        snapshot: snapshotToSave,
+        unpublish: unpublishAllLocales,
+      })
+    }
+  } catch (error) {
+    if (claim) {
+      await releaseVersionClaim({ claim, collection: collectionConfig, payload, req })
+    }
+    throw error
   }
 
   // /////////////////////////////////////

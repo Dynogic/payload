@@ -74,6 +74,17 @@ export const buildVersionCollectionFields = <T extends boolean = false>(
       index: true,
     })
 
+    // Fork #133: the moment an update claimed this version as the one it supersedes
+    // (`claimLatestVersion`). Only the latest version is ever claimed; a claim older than
+    // the lease is stale (a writer that died between its claim and its write).
+    fields.push({
+      name: 'claimedAt',
+      type: 'date',
+      admin: {
+        disabled: true,
+      },
+    })
+
     if (hasAutosaveEnabled(collection)) {
       fields.push({
         name: 'autosave',

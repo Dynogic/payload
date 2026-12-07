@@ -19,7 +19,7 @@ import type {
 import { executeAccess } from '../../auth/executeAccess.js'
 import { hasWhereAccessResult } from '../../auth/types.js'
 import { combineQueries } from '../../database/combineQueries.js'
-import { APIError, Forbidden, NotFound } from '../../errors/index.js'
+import { APIError, Forbidden, NotFound, VersionConflict } from '../../errors/index.js'
 import { type CollectionSlug, deepCopyObjectSimple, type FindOptions } from '../../index.js'
 import { generateFileData } from '../../uploads/generateFileData.js'
 import {
@@ -41,10 +41,11 @@ import {
   reconcileAllLocalesPublicationStatus,
   validateAllLocalesPublicationFlags,
 } from '../../versions/allLocalesPublicationStatus.js'
+import { VersionClaimLost } from '../../versions/claimLatestVersion.js'
 import { getLatestCollectionVersion } from '../../versions/getLatestCollectionVersion.js'
 import { buildAfterOperation } from './utilities/buildAfterOperation.js'
 import { buildBeforeOperation } from './utilities/buildBeforeOperation.js'
-import { updateDocument } from './utilities/update.js'
+import { updateDocument, VersionConflictRetries } from './utilities/update.js'
 
 export type Arguments<TSlug extends CollectionSlug> = {
   autosave?: boolean
@@ -237,86 +238,122 @@ export const updateByIDOperation = async <
       where: fullWhere,
     }
 
-    const docWithLocales = await getLatestCollectionVersion<
-      RequiredDataFromCollectionSlug<TSlug> & TypeWithID
-    >({
-      id,
-      config: collectionConfig,
-      payload,
-      query: findOneArgs,
-      req,
-    })
-
-    if (!docWithLocales && !hasWherePolicy) {
-      throw new NotFound(req.t)
-    }
-    if (!docWithLocales && hasWherePolicy) {
-      throw new Forbidden(req.t)
-    }
-    if (!docWithLocales) {
-      throw new NotFound(req.t)
-    }
-
-    if (collectionConfig.upload && !overrideAccess) {
-      data = mergeUploadDataWithDocument(data, docWithLocales, {
-        locale:
-          locale === 'all' || !locale
-            ? config.localization
-              ? config.localization.defaultLocale
-              : undefined
-            : locale,
-        localizedProperties: getLocalizedUploadProperties(collectionConfig.flattenedFields),
-      })
-    }
-
-    // /////////////////////////////////////
-    // Generate data for all files and sizes
-    // /////////////////////////////////////
-
-    const { data: newFileData, files: filesToUpload } = await generateFileData({
-      collection,
-      config,
-      data,
-      operation: 'update',
-      originalDoc: docWithLocales,
-      overwriteExistingFiles,
-      req,
-      throwOnMissingFile: false,
-    })
-
     const select = sanitizeSelect({
       fields: collectionConfig.flattenedFields,
       forceSelect: collectionConfig.forceSelect,
       select: incomingSelect,
     })
 
-    // ///////////////////////////////////////////////
-    // Update document, runs all document level hooks
-    // ///////////////////////////////////////////////
+    // Fork #133: the write is conditional on the version read here. When a newer version was
+    // stored in between, the update runs again from this read, over the fresh stored copy, with
+    // the data and the `req.context` it started with.
+    const readAndUpdate = async (): Promise<TransformCollectionWithSelect<TSlug, TSelect>> => {
+      const docWithLocales = await getLatestCollectionVersion<
+        RequiredDataFromCollectionSlug<TSlug> & TypeWithID
+      >({
+        id,
+        config: collectionConfig,
+        payload,
+        query: findOneArgs,
+        req,
+      })
 
-    let result = await updateDocument<TSlug, TSelect>({
-      id,
-      autosave,
-      collectionConfig,
-      config,
-      data: deepCopyObjectSimple(newFileData),
-      depth: depth!,
-      docWithLocales,
-      draftArg,
-      fallbackLocale: fallbackLocale!,
-      filesToUpload,
-      locale: locale!,
-      overrideAccess: overrideAccess!,
-      overrideLock: overrideLock!,
-      payload,
-      populate,
-      publishAllLocales,
-      publishSpecificLocale,
-      req,
-      select: select!,
-      showHiddenFields: showHiddenFields!,
-      unpublishAllLocales,
-    })
+      if (!docWithLocales && !hasWherePolicy) {
+        throw new NotFound(req.t)
+      }
+      if (!docWithLocales && hasWherePolicy) {
+        throw new Forbidden(req.t)
+      }
+      if (!docWithLocales) {
+        throw new NotFound(req.t)
+      }
+
+      if (collectionConfig.upload && !overrideAccess) {
+        data = mergeUploadDataWithDocument(data, docWithLocales, {
+          locale:
+            locale === 'all' || !locale
+              ? config.localization
+                ? config.localization.defaultLocale
+                : undefined
+              : locale,
+          localizedProperties: getLocalizedUploadProperties(collectionConfig.flattenedFields),
+        })
+      }
+
+      // /////////////////////////////////////
+      // Generate data for all files and sizes
+      // /////////////////////////////////////
+
+      const { data: newFileData, files: filesToUpload } = await generateFileData({
+        collection,
+        config,
+        data,
+        operation: 'update',
+        originalDoc: docWithLocales,
+        overwriteExistingFiles,
+        req,
+        throwOnMissingFile: false,
+      })
+
+      // ///////////////////////////////////////////////
+      // Update document, runs all document level hooks
+      // ///////////////////////////////////////////////
+
+      return updateDocument<TSlug, TSelect>({
+        id,
+        autosave,
+        claimReadVersion: true,
+        collectionConfig,
+        config,
+        data: deepCopyObjectSimple(newFileData),
+        depth: depth!,
+        docWithLocales,
+        draftArg,
+        fallbackLocale: fallbackLocale!,
+        filesToUpload,
+        locale: locale!,
+        overrideAccess: overrideAccess!,
+        overrideLock: overrideLock!,
+        payload,
+        populate,
+        publishAllLocales,
+        publishSpecificLocale,
+        req,
+        select: select!,
+        showHiddenFields: showHiddenFields!,
+        unpublishAllLocales,
+      })
+    }
+
+    const incomingData = data
+    const contextAtRead = { ...req.context }
+    let result!: TransformCollectionWithSelect<TSlug, TSelect>
+
+    for (let attempt = 0; ; attempt++) {
+      if (attempt > 0) {
+        for (const key of Object.keys(req.context)) {
+          if (!(key in contextAtRead)) {
+            delete req.context[key]
+          }
+        }
+        Object.assign(req.context, contextAtRead)
+      }
+
+      data = incomingData
+
+      try {
+        result = await readAndUpdate()
+        break
+      } catch (error) {
+        if (!(error instanceof VersionClaimLost)) {
+          throw error
+        }
+        // A request carrying a file is never re-run (its file was processed for the first read).
+        if (attempt >= VersionConflictRetries || req.file) {
+          throw new VersionConflict()
+        }
+      }
+    }
 
     // /////////////////////////////////////
     // Add collection property for auth collections

@@ -2032,9 +2032,17 @@ describe('Versions', () => {
           draft: true,
         })
 
-        const spy = vi
-          .spyOn(payload.db, 'updateVersion')
-          .mockRejectedValueOnce(new Error('concurrent update conflict'))
+        // Fork #133: the update's claim on its read version is an `updateVersion` too (with no
+        // `version` in it): only the in-place version write is made to fail.
+        const updateVersion = payload.db.updateVersion
+        let failedInPlace = false
+        const spy = vi.spyOn(payload.db, 'updateVersion').mockImplementation((args) => {
+          if (!failedInPlace && args.versionData.version) {
+            failedInPlace = true
+            return Promise.reject(new Error('concurrent update conflict'))
+          }
+          return updateVersion.call(payload.db, args)
+        })
 
         // Should not throw — updateLatestVersion catches the error and saveVersion falls back to createVersion
         const result = await payload.update({
@@ -2072,9 +2080,19 @@ describe('Versions', () => {
           draft: true,
         })
 
+        // Fork #133: the update's claim on its read version is an `updateVersion` too (with no
+        // `version` in it): only an in-place version write is made to fail.
+        const updateVersion = payload.db.updateVersion
+        let failedInPlace = false
         const updateVersionSpy = vi
           .spyOn(payload.db, 'updateVersion')
-          .mockRejectedValueOnce(new Error('concurrent update conflict'))
+          .mockImplementation((args) => {
+            if (!failedInPlace && args.versionData.version) {
+              failedInPlace = true
+              return Promise.reject(new Error('concurrent update conflict'))
+            }
+            return updateVersion.call(payload.db, args)
+          })
         const createVersionSpy = vi
           .spyOn(payload.db, 'createVersion')
           .mockRejectedValueOnce(new Error('database connection lost'))
