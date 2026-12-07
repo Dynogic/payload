@@ -106,7 +106,7 @@ https://github.com/Dynogic/payload/releases/download/<VERSION_TAG>/package-name.
 
 Within one upstream line only the version tag in the download path changes; the
 tgz filename stays the same. **Across an upstream bump the filename changes too**
-(see *Versioning Scheme*), so rewrite both.
+(see _Versioning Scheme_), so rewrite both.
 
 ```bash
 # Replace the old release tag with the new one in package.json
@@ -121,10 +121,12 @@ sed -i '' "s|/download/${OLD_TAG}/|/download/${NEW_TAG}/|g" "$PROJECT_PKG"
 sed -i '' -E "s|-3\.85\.0\.tgz|-3.90.2.tgz|g" "$PROJECT_PKG"
 ```
 
-Then reinstall dependencies:
+Then reinstall the fork's packages (a plain `npm install` over an existing install keeps the old
+tarballs on disk; varig's `fork:reinstall` removes the packages pinned to a Dynogic release and
+reinstalls them, in varig's main checkout, not a worktree):
 
 ```bash
-cd "$(dirname "$PROJECT_PKG")" && npm install
+cd "$(dirname "$PROJECT_PKG")" && npm run fork:reinstall
 ```
 
 > **Note:** The tgz filenames use the upstream version (e.g. `payload-3.76.1.tgz`), not the fork patch version. Between fork releases on one upstream line only the release tag changes; an upstream bump changes the filenames too.
