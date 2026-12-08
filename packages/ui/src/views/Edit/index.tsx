@@ -3,7 +3,7 @@
 import type { ClientUser, DocumentViewClientProps } from 'payload'
 
 import { useRouter, useSearchParams } from 'next/navigation.js'
-import { formatAdminURL, hasAutosaveEnabled } from 'payload/shared'
+import { formatAdminURL, hasAutosaveEnabled, hasStaleDataCheckEnabled } from 'payload/shared'
 import React, { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -179,6 +179,9 @@ export function DefaultEditView({
   const lockDurationInMilliseconds = lockDuration * 1000
 
   const autosaveEnabled = hasAutosaveEnabled(docConfig)
+  // Fork #135: off under autosave, and for an entity that opts out
+  // (`admin.disableStaleDataCheck`).
+  const staleDataCheckEnabled = hasStaleDataCheckEnabled(docConfig)
 
   const [isReadOnlyForIncomingUser, setIsReadOnlyForIncomingUser] = useState(false)
   const [showTakeOverModal, setShowTakeOverModal] = useState(false)
@@ -512,13 +515,14 @@ export function DefaultEditView({
 
       // Check for stale data on first edit only
       // Skip this check entirely for autosave-enabled collections/globals to prevent
-      // false positives from the user's own autosaves
+      // false positives from the user's own autosaves, and for an entity that
+      // opts out with `admin.disableStaleDataCheck` (fork #135)
       const checkForStaleData =
         !hasCheckedForStaleDataRef.current &&
         originalUpdatedAtRef.current &&
         operation === 'update' &&
         !isTrashed &&
-        !autosaveEnabled
+        staleDataCheckEnabled
 
       if (checkForStaleData) {
         hasCheckedForStaleDataRef.current = true
@@ -583,7 +587,7 @@ export function DefaultEditView({
       operation,
       schemaPathSegments,
       handleDocumentLocking,
-      autosaveEnabled,
+      staleDataCheckEnabled,
       isTrashed,
       isReadOnlyForIncomingUser,
     ],

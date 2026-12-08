@@ -126,6 +126,7 @@ export {
   hasDraftValidationEnabled,
   hasLocalizeStatusEnabled,
   hasScheduledPublishEnabled,
+  hasStaleDataCheckEnabled,
 } from '../utilities/getVersionsConfig.js'
 
 export { isNextBuild } from '../utilities/isNextBuild.js'

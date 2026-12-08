@@ -8,7 +8,7 @@ import type {
 } from 'payload'
 
 import { canAccessAdmin, formatErrors, UnauthorizedError } from 'payload'
-import { getSelectMode, reduceFieldsToValues } from 'payload/shared'
+import { getSelectMode, hasStaleDataCheckEnabled, reduceFieldsToValues } from 'payload/shared'
 
 import { fieldSchemasToFormState } from '../forms/fieldSchemasToFormState/index.js'
 import { renderField } from '../forms/fieldSchemasToFormState/renderField.js'
@@ -255,7 +255,21 @@ export const buildFormState = async (
 
   let staleDataStateResult: StaleDataState | undefined
 
-  if (checkForStaleData && originalUpdatedAt && ((collectionSlug && id) || globalSlug)) {
+  // Fork #135: the server asks the entity's own config too, so a request that
+  // asks for the check on an entity that opted out (`admin.disableStaleDataCheck`)
+  // is answered without it, whatever client sent it.
+  const staleDataEntityConfig = collectionSlug
+    ? payload.collections[collectionSlug]?.config
+    : globalSlug
+      ? config.globals.find((global) => global.slug === globalSlug)
+      : undefined
+
+  if (
+    checkForStaleData &&
+    originalUpdatedAt &&
+    ((collectionSlug && id) || globalSlug) &&
+    hasStaleDataCheckEnabled(staleDataEntityConfig)
+  ) {
     staleDataStateResult = await handleStaleDataCheck({
       id,
       collectionSlug,

@@ -46,6 +46,23 @@ export const hasAutosaveEnabled = (
 }
 
 /**
+ * Fork #135: whether the edit view's first-edit stale-data check ("Document
+ * modified") runs for an entity: never under autosave (the user's own autosaves
+ * would trip it), never when its config opts out with
+ * `admin.disableStaleDataCheck`. Read by the edit view (client config) and by
+ * `buildFormState` (server config), so a request that asks for the check on an
+ * entity that opted out is answered without it.
+ */
+export const hasStaleDataCheckEnabled = (
+  config: { admin?: { disableStaleDataCheck?: boolean } } & EntityConfig,
+): boolean => {
+  if (!config) {
+    return false
+  }
+  return !hasAutosaveEnabled(config) && !config.admin?.disableStaleDataCheck
+}
+
+/**
  * Check if an entity has validate drafts enabled
  */
 export const hasDraftValidationEnabled = (config: EntityConfig): boolean => {

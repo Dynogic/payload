@@ -530,6 +530,16 @@ export type CollectionAdminOptions = {
    */
   disableCopyToLocale?: boolean
   /**
+   * Fork #135: turn off the edit view's "Document modified" check for this
+   * collection (on the first edit after a load or a save, the view asks whether
+   * the stored `updatedAt` moved since the form loaded, and offers only Reload
+   * when it did). Set it on a collection whose save never writes back a whole
+   * document it read before another write (a save that merges over what is
+   * stored). Autosave turns the check off already.
+   * @default false
+   */
+  disableStaleDataCheck?: boolean
+  /**
    * Performance opt-in. If true, will use the [Select API](https://payloadcms.com/docs/queries/select) when
    * loading the list view to query only the active columns, as opposed to the entire documents.
    * If your cells require specific fields that may be unselected, such as within hooks, etc.,

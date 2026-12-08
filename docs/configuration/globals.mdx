@@ -120,15 +120,16 @@ export const MyGlobal: GlobalConfig = {
 
 The following options are available:
 
-| Option        | Description                                                                                                                                                                             |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `group`       | Text or localization object used to group Collection and Global links in the admin navigation. Set to `false` to hide the link from the navigation while keeping its routes accessible. |
-| `hidden`      | Set to true or a function, called with the current user, returning true to exclude this Global from navigation and admin routing.                                                       |
-| `components`  | Swap in your own React components to be used within this Global. [More details](#custom-components).                                                                                    |
-| `preview`     | Function to generate a preview URL within the Admin Panel for this Global that can point to your app. [More details](../admin/preview).                                                 |
-| `livePreview` | Enable real-time editing for instant visual feedback of your front-end application. [More details](../live-preview/overview).                                                           |
-| `hideAPIURL`  | Hides the "API URL" meta field while editing documents within this collection.                                                                                                          |
-| `meta`        | Page metadata overrides to apply to this Global within the Admin Panel. [More details](../admin/metadata).                                                                              |
+| Option                  | Description                                                                                                                                                                             |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `group`                 | Text or localization object used to group Collection and Global links in the admin navigation. Set to `false` to hide the link from the navigation while keeping its routes accessible. |
+| `hidden`                | Set to true or a function, called with the current user, returning true to exclude this Global from navigation and admin routing.                                                       |
+| `components`            | Swap in your own React components to be used within this Global. [More details](#custom-components).                                                                                    |
+| `preview`               | Function to generate a preview URL within the Admin Panel for this Global that can point to your app. [More details](../admin/preview).                                                 |
+| `livePreview`           | Enable real-time editing for instant visual feedback of your front-end application. [More details](../live-preview/overview).                                                           |
+| `hideAPIURL`            | Hides the "API URL" meta field while editing documents within this collection.                                                                                                          |
+| `disableStaleDataCheck` | Turns off the "Document modified" check the edit view makes on the first edit after a load or a save.                                                                                   |
+| `meta`                  | Page metadata overrides to apply to this Global within the Admin Panel. [More details](../admin/metadata).                                                                              |
 
 ### Custom Components
 

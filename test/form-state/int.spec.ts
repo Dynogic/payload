@@ -184,6 +184,59 @@ describe('Form State', () => {
     })
   })
 
+  // Fork #135: `admin.disableStaleDataCheck` turns the first-edit check off on
+  // the server too, whatever the request asks.
+  it('should answer the stale-data check unless the collection opts out with `admin.disableStaleDataCheck`', async () => {
+    const req = await createLocalReq({ user }, payload)
+    const loaded = await payload.create({ collection: postsSlug, data: { title: 'Loaded' } })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    const moved = await payload.update({
+      id: loaded.id,
+      collection: postsSlug,
+      data: { title: 'Written meanwhile' },
+    })
+    expect(moved.updatedAt).not.toBe(loaded.updatedAt)
+
+    const firstEdit = () =>
+      buildFormState({
+        mockRSCs: true,
+        id: loaded.id,
+        checkForStaleData: true,
+        collectionSlug: postsSlug,
+        data: loaded,
+        docPermissions: {
+          create: true,
+          delete: true,
+          fields: true,
+          read: true,
+          readVersions: true,
+          update: true,
+        },
+        docPreferences: { fields: {} },
+        documentFormState: undefined,
+        operation: 'update',
+        originalUpdatedAt: loaded.updatedAt,
+        renderAllFields: false,
+        req,
+        schemaPath: postsSlug,
+      })
+
+    const checked = await firstEdit()
+    expect(checked.staleDataState).toMatchObject({ isStale: true })
+
+    const admin = payload.collections[postsSlug].config.admin
+    admin.disableStaleDataCheck = true
+    try {
+      const optedOut = await firstEdit()
+      expect(optedOut.staleDataState).toBeUndefined()
+      expect(optedOut.state.title).toMatchObject({ value: loaded.title })
+    } finally {
+      delete admin.disableStaleDataCheck
+    }
+
+    await payload.delete({ id: loaded.id, collection: postsSlug })
+  })
+
   it('should use `select` to build partial form state with only specified fields', async () => {
     const req = await createLocalReq({ user }, payload)
 

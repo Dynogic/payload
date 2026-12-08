@@ -221,6 +221,12 @@ export type GlobalAdminOptions = {
    */
   description?: EntityDescription
   /**
+   * Fork #135: turn off the edit view's "Document modified" check for this
+   * global (see the collection option of the same name).
+   * @default false
+   */
+  disableStaleDataCheck?: boolean
+  /**
    * Specify a navigational group for globals in the admin sidebar.
    * - Provide a string to place the entity in a custom group.
    * - Provide a record to define localized group names.
