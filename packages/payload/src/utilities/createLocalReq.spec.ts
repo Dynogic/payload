@@ -1,3 +1,5 @@
+import { en } from '@payloadcms/translations/languages/en'
+import { pt } from '@payloadcms/translations/languages/pt'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { Payload } from '../index.js'
@@ -121,5 +123,64 @@ describe('createLocalReq - URL construction', () => {
 
     expect(result.url).toBe('http://localhost/api/test')
     expect(mockPayload.logger.error).not.toHaveBeenCalled()
+  })
+})
+
+describe('createLocalReq - the request language', () => {
+  const payloadWithLanguages = (resolveLanguage?: unknown) =>
+    ({
+      config: {
+        cookiePrefix: 'payload',
+        serverURL: undefined,
+        i18n: {
+          fallbackLanguage: 'en',
+          resolveLanguage,
+          supportedLanguages: { en, pt },
+          translations: {},
+        },
+        localization: undefined,
+      },
+      logger: { error: vi.fn() },
+    }) as unknown as Payload
+
+  it('speaks the fallback language with no headers', async () => {
+    const result = await createLocalReq({}, payloadWithLanguages())
+    expect(result.i18n.language).toBe('en')
+  })
+
+  it('speaks the Accept-Language of the headers it was handed', async () => {
+    const headers = new Headers({ 'Accept-Language': 'pt-BR,pt;q=0.9,en;q=0.8' })
+    const result = await createLocalReq({ req: { headers } }, payloadWithLanguages())
+    expect(result.i18n.language).toBe('pt')
+    expect(result.t('error:notAllowedToPerformAction')).toBe(
+      pt.translations.error.notAllowedToPerformAction,
+    )
+  })
+
+  it('prefers the language cookie over Accept-Language', async () => {
+    const headers = new Headers({ 'Accept-Language': 'en', Cookie: 'payload-lng=pt' })
+    const result = await createLocalReq({ req: { headers } }, payloadWithLanguages())
+    expect(result.i18n.language).toBe('pt')
+  })
+
+  it("asks the config's resolveLanguage when it has one", async () => {
+    const resolveLanguage = vi.fn(() => 'pt')
+    const headers = new Headers({ 'Accept-Language': 'en' })
+    const result = await createLocalReq({ req: { headers } }, payloadWithLanguages(resolveLanguage))
+    expect(resolveLanguage).toHaveBeenCalled()
+    expect(result.i18n.language).toBe('pt')
+  })
+
+  it('keeps an i18n it was handed', async () => {
+    const headers = new Headers({ 'Accept-Language': 'pt' })
+    const enI18n = (await createLocalReq({}, payloadWithLanguages())).i18n
+    const result = await createLocalReq({ req: { headers, i18n: enI18n } }, payloadWithLanguages())
+    expect(result.i18n.language).toBe('en')
+  })
+
+  it('falls back for a language the config does not support', async () => {
+    const headers = new Headers({ 'Accept-Language': 'fr' })
+    const result = await createLocalReq({ req: { headers } }, payloadWithLanguages())
+    expect(result.i18n.language).toBe('en')
   })
 })

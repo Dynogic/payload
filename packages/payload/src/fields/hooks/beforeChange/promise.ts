@@ -474,26 +474,32 @@ export const promise = async ({
       const isNamedGroup = fieldAffectsData(field)
 
       if (isNamedGroup) {
-        if (typeof siblingData[field.name] !== 'object') {
+        if (typeof siblingData[field.name] !== 'object' || siblingData[field.name] === null) {
           siblingData[field.name] = {}
         }
 
-        if (typeof siblingDoc[field.name] !== 'object') {
+        if (typeof siblingDoc[field.name] !== 'object' || siblingDoc[field.name] === null) {
           siblingDoc[field.name] = {}
         }
 
-        if (typeof siblingDocWithLocales![field.name] !== 'object') {
+        if (
+          typeof siblingDocWithLocales![field.name] !== 'object' ||
+          siblingDocWithLocales![field.name] === null
+        ) {
           siblingDocWithLocales![field.name] = {}
         }
-        if (typeof siblingData[field.name] !== 'object') {
+        if (typeof siblingData[field.name] !== 'object' || siblingData[field.name] === null) {
           siblingData[field.name] = {}
         }
 
-        if (typeof siblingDoc[field.name] !== 'object') {
+        if (typeof siblingDoc[field.name] !== 'object' || siblingDoc[field.name] === null) {
           siblingDoc[field.name] = {}
         }
 
-        if (typeof siblingDocWithLocales![field.name] !== 'object') {
+        if (
+          typeof siblingDocWithLocales![field.name] !== 'object' ||
+          siblingDocWithLocales![field.name] === null
+        ) {
           siblingDocWithLocales![field.name] = {}
         }
 
@@ -618,15 +624,18 @@ export const promise = async ({
       const isNamedTab = tabHasName(field)
 
       if (isNamedTab) {
-        if (typeof siblingData[field.name] !== 'object') {
+        if (typeof siblingData[field.name] !== 'object' || siblingData[field.name] === null) {
           siblingData[field.name] = {}
         }
 
-        if (typeof siblingDoc[field.name] !== 'object') {
+        if (typeof siblingDoc[field.name] !== 'object' || siblingDoc[field.name] === null) {
           siblingDoc[field.name] = {}
         }
 
-        if (typeof siblingDocWithLocales![field.name] !== 'object') {
+        if (
+          typeof siblingDocWithLocales![field.name] !== 'object' ||
+          siblingDocWithLocales![field.name] === null
+        ) {
           siblingDocWithLocales![field.name] = {}
         }
 

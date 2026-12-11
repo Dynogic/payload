@@ -331,7 +331,7 @@ export const promise = async <T>({
         }
 
         case 'group': {
-          if (typeof siblingDoc[field.name] !== 'object') {
+          if (typeof siblingDoc[field.name] !== 'object' || siblingDoc[field.name] === null) {
             siblingDoc[field.name] = {}
           }
 
@@ -357,7 +357,7 @@ export const promise = async <T>({
         }
 
         case 'tab': {
-          if (typeof siblingDoc[field.name!] !== 'object') {
+          if (typeof siblingDoc[field.name!] !== 'object' || siblingDoc[field.name!] === null) {
             siblingDoc[field.name!] = {}
           }
 

@@ -218,7 +218,10 @@ export const promise = async ({
     case 'group': {
       // Fill groups with empty objects so fields with hooks within groups can populate
       // themselves virtually as necessary
-      if (fieldAffectsDataResult && typeof siblingDoc[field.name] === 'undefined') {
+      if (
+        fieldAffectsDataResult &&
+        (typeof siblingDoc[field.name] === 'undefined' || siblingDoc[field.name] === null)
+      ) {
         siblingDoc[field.name] = {}
       }
 
@@ -733,7 +736,10 @@ export const promise = async ({
             select: groupSelect,
             selectMode,
             showHiddenFields,
-            siblingDoc: typeof siblingDoc[field.name] !== 'object' ? {} : siblingDoc[field.name],
+            siblingDoc:
+              typeof siblingDoc[field.name] !== 'object' || siblingDoc[field.name] === null
+                ? {}
+                : siblingDoc[field.name],
             triggerAccessControl,
             triggerHooks,
           })
@@ -942,7 +948,10 @@ export const promise = async ({
             select: tabSelect,
             selectMode,
             showHiddenFields,
-            siblingDoc: typeof siblingDoc[field.name] !== 'object' ? {} : siblingDoc[field.name],
+            siblingDoc:
+              typeof siblingDoc[field.name] !== 'object' || siblingDoc[field.name] === null
+                ? {}
+                : siblingDoc[field.name],
             triggerAccessControl,
             triggerHooks,
           })

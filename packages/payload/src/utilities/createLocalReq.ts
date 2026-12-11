@@ -1,8 +1,12 @@
+import type { AcceptedLanguages } from '@payloadcms/translations'
+
 import type { Payload, RequestContext, TypedLocale, TypedUser } from '../index.js'
 import type { PayloadRequest } from '../types/index.js'
 
 import { getDataLoader } from '../collections/dataloader.js'
 import { getLocalI18n } from '../translations/getLocalI18n.js'
+import { getRequestLanguage } from '../utilities/getRequestLanguage.js'
+import { parseCookies } from '../utilities/parseCookies.js'
 import { sanitizeFallbackLocale } from '../utilities/sanitizeFallbackLocale.js'
 
 function getRequestContext(
@@ -85,6 +89,26 @@ const attachFakeURLProperties = (req: Partial<PayloadRequest>, urlSuffix?: strin
   }
 }
 
+/**
+ * The language a local request's headers name. Duck-typed, so Next's sealed
+ * `headers()` (a proxy over a Headers subclass) and any Headers-like object pass.
+ */
+const languageOfHeaders = (payload: Payload, headers: unknown): AcceptedLanguages => {
+  const config = payload.config
+  if (
+    !headers ||
+    typeof (headers as Headers).get !== 'function' ||
+    !config?.i18n?.supportedLanguages
+  ) {
+    return config.i18n.fallbackLanguage
+  }
+  return getRequestLanguage({
+    config,
+    cookies: parseCookies(headers as Headers),
+    headers: headers as Headers,
+  })
+}
+
 export type CreateLocalReqOptions = {
   context?: RequestContext
   depth?: number
@@ -128,13 +152,20 @@ export const createLocalReq: CreateLocalReq = async (
     req.fallbackLocale = sanitizedFallback!
   }
 
-  const i18n =
-    req?.i18n ||
-    (await getLocalI18n({ config: payload.config, language: payload.config.i18n.fallbackLanguage }))
-
   if (!req.headers) {
     req.headers = new Headers()
   }
+
+  // A local call handed the request's headers (`req: { headers }`) speaks the
+  // request's language, resolved as a REST request resolves it (the language
+  // cookie, else Accept-Language, through `i18n.resolveLanguage` when set).
+  // With no headers, or none naming a language, it is the fallback, as before.
+  const i18n =
+    req?.i18n ||
+    (await getLocalI18n({
+      config: payload.config,
+      language: languageOfHeaders(payload, req.headers),
+    }))
 
   req.context = getRequestContext(req, context)
   req.payloadAPI = req?.payloadAPI || 'local'
