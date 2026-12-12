@@ -343,9 +343,22 @@
       // --btn-icon-padding: 0px;
       --btn-icon-size: calc(var(--base) * 1.1);
       --btn-icon-content-gap: calc(var(--base) * 0.2);
-      --btn-padding-block-start: calc(var(--base) * 0.2);
+      // FORK (#138): the medium button stays 32px tall on a phone. Upstream's
+      // height is all --base (0.2 x base of padding each side, 1.1 x base of
+      // line height, a 1px border each side = 32px at the 13px root), so
+      // mid-break's 12px root drew it 29.7px beside 32px controls. The padding
+      // makes up the difference (never less than upstream's 0.2 x base), not a
+      // min-height: an `a.btn` is inline-block and would sit its words at the
+      // top of a taller box.
+      --btn-padding-block-start: max(
+        calc(var(--base) * 0.2),
+        calc((32px - 2px - var(--btn-line-height)) / 2)
+      );
       --btn-padding-inline-end: calc(var(--base) * 0.6);
-      --btn-padding-block-end: calc(var(--base) * 0.2);
+      --btn-padding-block-end: max(
+        calc(var(--base) * 0.2),
+        calc((32px - 2px - var(--btn-line-height)) / 2)
+      );
       --btn-padding-inline-start: calc(var(--base) * 0.6);
 
       &:not(.btn--icon-only).btn--icon-position-left {
