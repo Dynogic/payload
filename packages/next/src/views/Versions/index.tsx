@@ -176,7 +176,7 @@ export async function VersionsView(props: DocumentViewServerProps) {
         useAsTitle={collectionConfig?.admin?.useAsTitle || globalSlug}
         view={i18n.t('version:versions')}
       />
-      <main className={baseClass}>
+      <div className={baseClass}>
         <GutterComponent className={`${baseClass}__wrap`}>
           <ListQueryProvider
             data={versionsData}
@@ -195,7 +195,7 @@ export async function VersionsView(props: DocumentViewServerProps) {
             />
           </ListQueryProvider>
         </GutterComponent>
-      </main>
+      </div>
     </React.Fragment>
   )
 }

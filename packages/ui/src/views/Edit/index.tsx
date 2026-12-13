@@ -636,7 +636,9 @@ export function DefaultEditView({
   const isFolderCollection = config.folders && collectionSlug === config.folders?.slug
 
   return (
-    <main
+    // A box (fork #140): the template's wrap is the page's one <main>, and
+    // this view also renders inside a document drawer.
+    <div
       className={[
         baseClass,
         (id || globalSlug) && `${baseClass}--is-editing`,
@@ -860,6 +862,6 @@ export function DefaultEditView({
           </div>
         </Form>
       </OperationProvider>
-    </main>
+    </div>
   )
 }

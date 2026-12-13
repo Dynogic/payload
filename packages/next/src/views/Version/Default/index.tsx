@@ -180,7 +180,7 @@ export const DefaultVersionView: React.FC<DefaultVersionsViewProps> = ({
   )
 
   return (
-    <main className={baseClass}>
+    <div className={baseClass}>
       <Gutter className={`${baseClass}-controls-top`}>
         <div className={`${baseClass}-controls-top__wrapper`}>
           <h2>{i18n.t('version:compareVersions')}</h2>
@@ -280,6 +280,6 @@ export const DefaultVersionView: React.FC<DefaultVersionsViewProps> = ({
           {versionToCreatedAt && RenderedDiff}
         </SelectedLocalesContext>
       </Gutter>
-    </main>
+    </div>
   )
 }

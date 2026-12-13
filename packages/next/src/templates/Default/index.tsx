@@ -145,7 +145,9 @@ export const DefaultTemplate: React.FC<DefaultTemplateProps> = ({
             </div>
             <Wrapper baseClass={baseClass} className={className}>
               {NavComponent}
-              <div className={`${baseClass}__wrap`}>
+              {/* THE PAGE'S ONE MAIN LANDMARK (fork #140): the admin had none on
+                  any page but a document's (axe landmark-one-main, region). */}
+              <main className={`${baseClass}__wrap`}>
                 <AppHeader
                   CustomAccountMenu={
                     components?.accountMenu
@@ -177,7 +179,7 @@ export const DefaultTemplate: React.FC<DefaultTemplateProps> = ({
                   hideMobileNavToggler={Boolean(components?.navToggler)}
                 />
                 {children}
-              </div>
+              </main>
             </Wrapper>
           </div>
         </ActionsProvider>
