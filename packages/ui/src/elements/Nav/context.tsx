@@ -2,9 +2,10 @@
 import { useWindowInfo } from '@faceless-ui/window-info'
 import { usePathname } from 'next/navigation.js'
 import { PREFERENCE_KEYS } from 'payload/shared'
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useLayoutEffect, useRef } from 'react'
 
 import { usePreferences } from '../../providers/Preferences/index.js'
+import { adminBreakpoints } from '../../utilities/adminBreakpoints.js'
 
 type NavContextType = {
   hydrated: boolean
@@ -94,11 +95,17 @@ export const NavProvider: React.FC<{
     }
   }, [navOpen, midBreak])
 
-  // on smaller screens where the nav is a modal
-  // close the nav when the user resizes down to mobile
-  // the sidebar is a modal on mobile
-  useEffect(() => {
-    if (largeBreak === true || midBreak === true || smallBreak === true) {
+  // FORK (#139): decide the first client state BEFORE marking hydrated, and
+  // before the first client paint. `useWindowInfo` measures in a passive
+  // effect, so on the hydration commit its breakpoints are still undefined:
+  // marking hydrated then showed the server's open nav at <= 1440px for a
+  // frame before the measured break closed it (a layout shift of the whole
+  // page). A layout effect reads the same media queries directly; its state
+  // updates commit synchronously, before the browser paints. Above the large
+  // break the server's state (the stored preference) stands.
+  useLayoutEffect(() => {
+    const matches = (query: string) => window.matchMedia(query).matches
+    if (matches(adminBreakpoints.l) || matches(adminBreakpoints.m) || matches(adminBreakpoints.s)) {
       setNavOpen(false)
     }
     setHydrated(true)
@@ -108,6 +115,15 @@ export const NavProvider: React.FC<{
     }, 100)
     return () => {
       clearTimeout(timeout)
+    }
+  }, [])
+
+  // on smaller screens where the nav is a modal
+  // close the nav when the user resizes down to mobile
+  // the sidebar is a modal on mobile
+  useEffect(() => {
+    if (largeBreak === true || midBreak === true || smallBreak === true) {
+      setNavOpen(false)
     }
   }, [largeBreak, midBreak, smallBreak])
 
