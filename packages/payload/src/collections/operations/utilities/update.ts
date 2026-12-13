@@ -41,6 +41,7 @@ import {
   hasLocalizeStatusEnabled,
 } from '../../../utilities/getVersionsConfig.js'
 import { mergeLocalizedData } from '../../../utilities/mergeLocalizedData.js'
+import { sanitizeInternalFields } from '../../../utilities/sanitizeInternalFields.js'
 import {
   buildAllLocalesPublicationHookDoc,
   getAllLocalesPublicationStatus,
@@ -48,6 +49,7 @@ import {
   validateAllLocalesPublicationFlags,
 } from '../../../versions/allLocalesPublicationStatus.js'
 import { claimLatestVersion, releaseVersionClaim } from '../../../versions/claimLatestVersion.js'
+import { isUnchangedDraft } from '../../../versions/isUnchangedDraft.js'
 import { readVersionRevOf } from '../../../versions/readVersionRev.js'
 
 /**
@@ -479,48 +481,80 @@ export const updateDocument = async <
       })
     : null
 
-  try {
-    // /////////////////////////////////////
-    // Update
-    // /////////////////////////////////////
+  // /////////////////////////////////////
+  // A draft save that changes nothing writes nothing (fork #141)
+  // /////////////////////////////////////
 
-    if (!isSavingDraft) {
-      // Ensure updatedAt date is always updated
-      dataToUpdate.updatedAt = new Date().toISOString()
-      result = await req.payload.db.updateOne({
-        id,
-        collection: collectionConfig.slug,
-        data: dataToUpdate,
-        locale,
-        req,
-      })
-    }
+  // The claim confirmed that `docWithLocales` IS the latest version row's data, at the revision
+  // read. A draft save whose version data equals it (bookkeeping aside, and a draft over the
+  // published version counting as that version) would only add a version row that changes
+  // nothing, which every reader of the versions takes as "unpublished changes". A publish, an
+  // unpublish, a locale snapshot and a save carrying a file always write.
+  const writesNothing =
+    claim !== null &&
+    isSavingDraft &&
+    filesToUpload.length === 0 &&
+    !snapshotToSave &&
+    !publishSpecificLocale &&
+    !unpublishAllLocales &&
+    isUnchangedDraft({ incoming: result, stored: docWithLocales })
 
-    // /////////////////////////////////////
-    // Create version
-    // /////////////////////////////////////
+  if (writesNothing) {
+    await releaseVersionClaim({ claim, collection: collectionConfig, payload, req })
 
-    if (collectionConfig.versions) {
-      result = await saveVersion({
-        id,
-        autosave,
-        claim,
-        collection: collectionConfig,
-        docWithLocales: result,
-        draft: isSavingDraft,
-        operation: 'update',
-        payload,
-        publishSpecificLocale,
-        req,
-        snapshot: snapshotToSave,
-        unpublish: unpublishAllLocales,
-      })
+    // The answer (and every hook after this point) is the document as the save would have written
+    // it, its `_status` the save's, so a hook sees what it saw before #141; its timestamps are the
+    // stored version's, since nothing was stamped (a client's stale-data check keys on them).
+    result = {
+      ...sanitizeInternalFields(result),
+      id,
+      createdAt: docWithLocales.createdAt ?? result.createdAt,
+      updatedAt: docWithLocales.updatedAt ?? result.updatedAt,
     }
-  } catch (error) {
-    if (claim) {
-      await releaseVersionClaim({ claim, collection: collectionConfig, payload, req })
+  } else {
+    try {
+      // /////////////////////////////////////
+      // Update
+      // /////////////////////////////////////
+
+      if (!isSavingDraft) {
+        // Ensure updatedAt date is always updated
+        dataToUpdate.updatedAt = new Date().toISOString()
+        result = await req.payload.db.updateOne({
+          id,
+          collection: collectionConfig.slug,
+          data: dataToUpdate,
+          locale,
+          req,
+        })
+      }
+
+      // /////////////////////////////////////
+      // Create version
+      // /////////////////////////////////////
+
+      if (collectionConfig.versions) {
+        result = await saveVersion({
+          id,
+          autosave,
+          claim,
+          collection: collectionConfig,
+          docWithLocales: result,
+          draft: isSavingDraft,
+          operation: 'update',
+          payload,
+          publishSpecificLocale,
+          req,
+          snapshot: snapshotToSave,
+          unpublish: unpublishAllLocales,
+        })
+      }
+    } catch (error) {
+      if (claim) {
+        await releaseVersionClaim({ claim, collection: collectionConfig, payload, req })
+      }
+      throw error
     }
-    throw error
   }
 
   // /////////////////////////////////////
