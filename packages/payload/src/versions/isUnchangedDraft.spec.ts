@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
+import type { FlattenedBlock, FlattenedField } from '../fields/config/types.js'
+
 import { isUnchangedDraft, sameStoredValue } from './isUnchangedDraft.js'
 
 // Fork #141: a draft save that changes nothing writes no version.
@@ -131,5 +133,119 @@ describe('isUnchangedDraft', () => {
     expect(sameStoredValue(null, undefined)).toBe(false)
     expect(sameStoredValue({}, [])).toBe(false)
     expect(sameStoredValue(Number.NaN, Number.NaN)).toBe(true)
+  })
+
+  describe('an empty container is a missing one; an empty value is a value (the fields walked)', () => {
+    const jsonField = { name: 'design', type: 'json' } as FlattenedField
+    const referenced = {
+      slug: 'shared',
+      fields: [],
+      flattenedFields: [{ name: 'settings', type: 'json' }],
+    } as unknown as FlattenedBlock
+    const fields = [
+      { name: 'title', type: 'text' },
+      { name: 'data', type: 'json' },
+      { name: 'body', type: 'richText' },
+      {
+        name: 'designs',
+        type: 'group',
+        fields: [],
+        flattenedFields: [
+          jsonField,
+          { name: 'meta', type: 'group', fields: [], flattenedFields: [] },
+        ],
+      },
+      { name: 'localizedJson', type: 'json', localized: true },
+      {
+        name: 'localizedGroup',
+        type: 'group',
+        fields: [],
+        flattenedFields: [{ name: 'text', type: 'text' }],
+        localized: true,
+      },
+      {
+        name: 'rows',
+        type: 'array',
+        fields: [],
+        flattenedFields: [{ name: 'value', type: 'json' }],
+      },
+      {
+        name: 'layout',
+        type: 'blocks',
+        blockReferences: ['shared'],
+        blocks: [],
+      },
+    ] as unknown as FlattenedField[]
+    const schema = { blocks: { shared: referenced }, fields, localized: true }
+    const base = { id: 'doc', _status: 'draft', title: 'T' }
+    const unchanged = (incoming: Record<string, unknown>, storedDoc: Record<string, unknown>) =>
+      isUnchangedDraft({
+        incoming: { ...base, ...incoming },
+        schema,
+        stored: { ...base, ...storedDoc },
+      })
+
+    it('a json value of empty objects over no value is a change (it is stored as written)', () => {
+      // The fix: `{ overrides: {} }` written into a group that held nothing was skipped.
+      expect(unchanged({ designs: { design: { overrides: {} } } }, { designs: {} })).toBe(false)
+      expect(unchanged({ designs: { design: {} } }, {})).toBe(false)
+      expect(unchanged({ data: {} }, {})).toBe(false)
+      expect(unchanged({ data: { a: {} } }, { data: {} })).toBe(false)
+      expect(unchanged({ body: { root: {} } }, {})).toBe(false)
+      // The same json value is unchanged, key order aside.
+      expect(unchanged({ data: { a: {}, b: 1 } }, { data: { b: 1, a: {} } })).toBe(true)
+      // A key holding `undefined` in json is still a missing key (it is never stored).
+      expect(unchanged({ data: { a: 1, b: undefined } }, { data: { a: 1 } })).toBe(true)
+    })
+
+    it('an empty group, a group of empty groups or an empty locale is still a missing one', () => {
+      expect(unchanged({ designs: {} }, {})).toBe(true)
+      expect(unchanged({ designs: { meta: {} } }, {})).toBe(true)
+      expect(unchanged({ localizedGroup: { en: {}, pt: {} } }, {})).toBe(true)
+      expect(unchanged({ localizedGroup: { en: { text: 'a' } } }, { localizedGroup: {} })).toBe(
+        false,
+      )
+    })
+
+    it('a localized json value is data in each locale, its map of locales a container', () => {
+      expect(unchanged({ localizedJson: { en: {} } }, {})).toBe(false)
+      expect(
+        unchanged(
+          { localizedJson: { en: { a: 1 }, pt: undefined } },
+          { localizedJson: { en: { a: 1 } } },
+        ),
+      ).toBe(true)
+    })
+
+    it('a json value in an array row or a referenced block row is data', () => {
+      expect(unchanged({ rows: [{ id: 'r', value: {} }] }, { rows: [{ id: 'r' }] })).toBe(false)
+      expect(
+        unchanged(
+          { rows: [{ id: 'r', value: { a: 1 } }] },
+          { rows: [{ id: 'r', value: { a: 1 } }] },
+        ),
+      ).toBe(true)
+      expect(
+        unchanged(
+          { layout: [{ id: 'b', blockType: 'shared', settings: { x: {} } }] },
+          { layout: [{ id: 'b', blockType: 'shared', settings: {} }] },
+        ),
+      ).toBe(false)
+      expect(
+        unchanged(
+          { layout: [{ id: 'b', blockType: 'shared', settings: { x: {} } }] },
+          { layout: [{ id: 'b', blockType: 'shared', settings: { x: {} } }] },
+        ),
+      ).toBe(true)
+    })
+
+    it('without the schema, the container rule applies everywhere (as before)', () => {
+      expect(
+        isUnchangedDraft({
+          incoming: { ...base, designs: { design: { overrides: {} } } },
+          stored: { ...base, designs: {} },
+        }),
+      ).toBe(true)
+    })
   })
 })

@@ -497,7 +497,15 @@ export const updateDocument = async <
     !snapshotToSave &&
     !publishSpecificLocale &&
     !unpublishAllLocales &&
-    isUnchangedDraft({ incoming: result, stored: docWithLocales })
+    isUnchangedDraft({
+      incoming: result,
+      schema: {
+        blocks: payload.blocks,
+        fields: collectionConfig.flattenedFields,
+        localized: Boolean(config.localization),
+      },
+      stored: docWithLocales,
+    })
 
   if (writesNothing) {
     await releaseVersionClaim({ claim, collection: collectionConfig, payload, req })

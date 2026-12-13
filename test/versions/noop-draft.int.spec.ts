@@ -187,6 +187,47 @@ describe('Versions - a draft save that changes nothing writes no version (#141)'
     expect(await versionsOf(draftCollectionSlug, doc.id)).toHaveLength(before.length + 1)
   })
 
+  it('a json value of empty objects saved over no value writes a version (an empty object in json is data)', async () => {
+    const post = await payload.create({ collection: postCollectionSlug, data: {} })
+    const doc = await payload.create({
+      collection: autosaveCollectionSlug,
+      data: {
+        _status: 'published',
+        array: [{ text: 'row' }],
+        description: 'json',
+        relationship: post.id,
+        title: `json empty ${Date.now()}`,
+      },
+    })
+    const before = await versionsOf(autosaveCollectionSlug, doc.id)
+
+    await payload.update({
+      id: doc.id,
+      collection: autosaveCollectionSlug,
+      data: { json: { overrides: {} } },
+      draft: true,
+    })
+    const written = await versionsOf(autosaveCollectionSlug, doc.id)
+    expect(written).toHaveLength(before.length + 1)
+
+    const latest = await payload.findByID({
+      id: doc.id,
+      collection: autosaveCollectionSlug,
+      depth: 0,
+      draft: true,
+    })
+    expect(latest.json).toEqual({ overrides: {} })
+
+    // The same value again: unchanged, nothing written.
+    await payload.update({
+      id: doc.id,
+      collection: autosaveCollectionSlug,
+      data: { json: { overrides: {} } },
+      draft: true,
+    })
+    expect(await versionsOf(autosaveCollectionSlug, doc.id)).toHaveLength(written.length)
+  })
+
   it('a publish of an unchanged draft still publishes', async () => {
     const doc = await payload.create({
       collection: draftCollectionSlug,
