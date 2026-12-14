@@ -55,6 +55,7 @@ import {
 } from './context.js'
 import { errorMessages } from './errorMessages.js'
 import { fieldReducer } from './fieldReducer.js'
+import { formElementProps } from './formElementProps.js'
 import { initContextState } from './initContextState.js'
 import { serverErrorToast } from './offScreenFieldErrors.js'
 import { hasStandingServerErrors } from './standingServerErrors.js'
@@ -1034,7 +1035,6 @@ export const Form: React.FC<FormProps> = (props) => {
 
   return (
     <El
-      action={typeof action === 'function' ? void action : action}
       className={classes}
       /**
        * data-form-ready signals if the form is ready to be used. This is used by our e2e tests
@@ -1042,9 +1042,13 @@ export const Form: React.FC<FormProps> = (props) => {
        * slow network conditions.
        */
       data-form-ready={!processing && isMounted && !initializing}
-      method={method}
-      noValidate
-      onSubmit={(e) => void contextRef.current.submit({}, e)}
+      // FORK (#143): only a real <form> takes action / method / noValidate / onSubmit.
+      {...formElementProps({
+        action,
+        el,
+        method,
+        onSubmit: (e) => void contextRef.current.submit({}, e),
+      })}
       ref={formRef}
     >
       <DocumentFormContextComponent {...documentFormContextProps}>
