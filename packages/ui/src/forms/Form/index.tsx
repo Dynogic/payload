@@ -12,7 +12,7 @@ import {
   uploadRequiresServerValidation,
   wait,
 } from 'payload/shared'
-import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useReducer, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import type {
@@ -59,6 +59,7 @@ import { formElementProps } from './formElementProps.js'
 import { initContextState } from './initContextState.js'
 import { serverErrorToast } from './offScreenFieldErrors.js'
 import { hasStandingServerErrors } from './standingServerErrors.js'
+import { createSubmitErrorToasts } from './submitErrorToasts.js'
 import {
   canSubmitAgainUnchanged,
   responseSubmitFailureMessage,
@@ -175,6 +176,9 @@ export const Form: React.FC<FormProps> = (props) => {
   const formRef = useRef<HTMLFormElement>(null)
   const contextRef = useRef({} as FormContextType)
   const uploadToastIdRef = useRef<number | string>(null)
+  // Fork #145: one error message per form, however many submits fail.
+  const formId = useId()
+  const [submitErrorToasts] = useState(() => createSubmitErrorToasts({ formId, toast }))
   const abortResetFormRef = useRef<AbortController>(null)
   const isFirstRenderRef = useRef(true)
 
@@ -301,16 +305,18 @@ export const Form: React.FC<FormProps> = (props) => {
         // Upload forms always show a progress toast (even on create where disableToast is true),
         // because the client-side upload can take a while and the user needs feedback.
         successToast = (data) => toast.success(data)
-        errorToast = (data) => toast.error(data)
+        errorToast = submitErrorToasts.forSubmit()
         toastId = toast.loading(t('general:submitting'))
         uploadToastIdRef.current = toastId
       } else if (redirect || disableToast || !hasFormSubmitAction) {
         // Do not show submitting toast, as the promise toast may never disappear under these conditions.
         // Instead, make successToast() or errorToast() throw toast.success / toast.error
         successToast = (data) => toast.success(data)
-        errorToast = (data) => toast.error(data)
+        errorToast = submitErrorToasts.forSubmit()
       } else {
         toast.promise(promise, {
+          // Fork #145: takes the place of the error the submit before left.
+          id: submitErrorToasts.firstId,
           error: (data) => {
             return data as string
           },
@@ -666,6 +672,7 @@ export const Form: React.FC<FormProps> = (props) => {
       startRouteTransition,
       action,
       claimRegistry,
+      submitErrorToasts,
       disableSuccessStatus,
       disableValidationOnSubmit,
       disabled,
