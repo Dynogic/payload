@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  canSubmitAgainUnchanged,
   isNetworkError,
   responseSubmitFailureMessage,
   thrownSubmitFailureMessage,
@@ -108,5 +109,18 @@ describe('responseSubmitFailureMessage', () => {
   it('a 4xx with no sentence → could not save', () => {
     expect(responseSubmitFailureMessage({ status: 413, t })).toBe(Save)
     expect(responseSubmitFailureMessage({ message: '  ', status: 400, t })).toBe(Save)
+  })
+})
+
+describe('canSubmitAgainUnchanged (fork #144)', () => {
+  it.each([409, 500, 503])(
+    '%i: the same save may land next time, so Save keeps working',
+    (status) => {
+      expect(canSubmitAgainUnchanged(status)).toBe(true)
+    },
+  )
+
+  it.each([400, 401, 403, 404, 413, 423])('%i: the same save would be refused again', (status) => {
+    expect(canSubmitAgainUnchanged(status)).toBe(false)
   })
 })

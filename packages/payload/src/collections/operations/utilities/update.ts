@@ -40,6 +40,7 @@ import {
   hasDraftValidationEnabled,
   hasLocalizeStatusEnabled,
 } from '../../../utilities/getVersionsConfig.js'
+import { isConfirmedAbort } from '../../../utilities/isConfirmedAbort.js'
 import { mergeLocalizedData } from '../../../utilities/mergeLocalizedData.js'
 import { sanitizeInternalFields } from '../../../utilities/sanitizeInternalFields.js'
 import {
@@ -48,15 +49,13 @@ import {
   hasAuthorizedAllLocalesPublicationStatus,
   validateAllLocalesPublicationFlags,
 } from '../../../versions/allLocalesPublicationStatus.js'
-import { claimLatestVersion, releaseVersionClaim } from '../../../versions/claimLatestVersion.js'
+import {
+  claimLatestVersion,
+  releaseVersionClaim,
+  VersionClaimLost,
+} from '../../../versions/claimLatestVersion.js'
 import { isUnchangedDraft } from '../../../versions/isUnchangedDraft.js'
 import { readVersionRevOf } from '../../../versions/readVersionRev.js'
-
-/**
- * Fork #133: how many times an update whose read version was superseded is run again before it
- * fails with `VersionConflict`.
- */
-export const VersionConflictRetries = 3
 
 export type SharedUpdateDocumentArgs<TSlug extends CollectionSlug> = {
   autosave: boolean
@@ -76,6 +75,11 @@ export type SharedUpdateDocumentArgs<TSlug extends CollectionSlug> = {
   filesToUpload: FileToSave[]
   id: number | string
   locale: string
+  /**
+   * Fork #144: called once the update's own write is done. From here on its hooks may hand work to
+   * something outside the database, so the caller never runs the update again.
+   */
+  onWritten?: () => void
   overrideAccess: boolean
   overrideLock: boolean
   payload: Payload
@@ -86,6 +90,32 @@ export type SharedUpdateDocumentArgs<TSlug extends CollectionSlug> = {
   select: SelectType
   showHiddenFields: boolean
   unpublishAllLocales?: boolean
+}
+
+/**
+ * Fork #144: the `updatedAt` the document must still carry when it is written, or `undefined` when
+ * the write needs no such condition: the update runs in a transaction (the database itself refuses
+ * the second of two writers), or the collection has drafts (`claimLatestVersion`), or the document
+ * carries no time.
+ */
+const updatedAtToHold = async ({
+  collectionConfig,
+  docWithLocales,
+  req,
+}: {
+  collectionConfig: SanitizedCollectionConfig
+  docWithLocales: JsonObject
+  req: PayloadRequest
+}): Promise<string | undefined> => {
+  if (hasDraftsEnabled(collectionConfig) || !collectionConfig.timestamps) {
+    return undefined
+  }
+
+  if (await req.transactionID) {
+    return undefined
+  }
+
+  return typeof docWithLocales.updatedAt === 'string' ? docWithLocales.updatedAt : undefined
 }
 
 /**
@@ -117,6 +147,7 @@ export const updateDocument = async <
   fallbackLocale,
   filesToUpload,
   locale,
+  onWritten,
   overrideAccess,
   overrideLock,
   payload,
@@ -527,14 +558,36 @@ export const updateDocument = async <
 
       if (!isSavingDraft) {
         // Ensure updatedAt date is always updated
-        dataToUpdate.updatedAt = new Date().toISOString()
-        result = await req.payload.db.updateOne({
-          id,
-          collection: collectionConfig.slug,
-          data: dataToUpdate,
-          locale,
-          req,
-        })
+        const now = Date.now()
+        const readUpdatedAt = await updatedAtToHold({ collectionConfig, docWithLocales, req })
+
+        if (readUpdatedAt === undefined) {
+          dataToUpdate.updatedAt = new Date(now).toISOString()
+          result = await req.payload.db.updateOne({
+            id,
+            collection: collectionConfig.slug,
+            data: dataToUpdate,
+            locale,
+            req,
+          })
+        } else {
+          // Another save that read the same copy must find a different time, also when both fall
+          // in one millisecond.
+          const isSameInstant = now === new Date(readUpdatedAt).getTime()
+          dataToUpdate.updatedAt = new Date(isSameInstant ? now + 1 : now).toISOString()
+          const written = await req.payload.db.updateOne({
+            collection: collectionConfig.slug,
+            data: dataToUpdate,
+            locale,
+            req,
+            where: { and: [{ id: { equals: id } }, { updatedAt: { equals: readUpdatedAt } }] },
+          })
+
+          if (!written) {
+            throw new VersionClaimLost()
+          }
+          result = written
+        }
       }
 
       // /////////////////////////////////////
@@ -558,12 +611,15 @@ export const updateDocument = async <
         })
       }
     } catch (error) {
-      if (claim) {
+      // A claim made in a transaction the database refused is gone with it.
+      if (claim && !isConfirmedAbort(error)) {
         await releaseVersionClaim({ claim, collection: collectionConfig, payload, req })
       }
       throw error
     }
   }
+
+  onWritten?.()
 
   // /////////////////////////////////////
   // afterRead - Fields

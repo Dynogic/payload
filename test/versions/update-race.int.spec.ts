@@ -27,10 +27,16 @@ let payload: Payload
 describe('Versions - an update is conditional on the version it read (#133)', () => {
   let hookRuns: Record<string, number>
   let removeHooks: (() => void)[]
+  let hasTransactions = false
 
   beforeAll(async () => {
     process.env.SEED_IN_CONFIG_ONINIT = 'false'
     ;({ payload } = await initPayloadInt(dirname))
+    const transactionID = await payload.db.beginTransaction()
+    if (transactionID) {
+      hasTransactions = payload.db.name === 'mongoose'
+      await payload.db.rollbackTransaction(transactionID)
+    }
   })
 
   afterAll(async () => {
@@ -284,7 +290,7 @@ describe('Versions - an update is conditional on the version it read (#133)', ()
     }
   })
 
-  it('every attempt superseded: VersionConflict (409) after the retries, nothing of it written', async () => {
+  it('every attempt superseded: VersionConflict (409) after 5 seconds of runs, nothing of it written', async () => {
     const doc = await createDraft(`${Date.now()}-6`)
     try {
       landInside(
@@ -316,8 +322,8 @@ describe('Versions - an update is conditional on the version it read (#133)', ()
 
       expect(error).toBeInstanceOf(VersionConflict)
       expect((error as VersionConflict).status).toBe(409)
-      // The first run and 3 re-runs.
-      expect(hookRuns.contended).toBe(4)
+      // #144: run again for 5 seconds, not a fixed number of times.
+      expect(hookRuns.contended).toBeGreaterThan(4)
 
       const stored = await payload.findByID({
         id: doc.id,
@@ -326,7 +332,7 @@ describe('Versions - an update is conditional on the version it read (#133)', ()
         draft: true,
       })
       expect(stored.description).toBe(doc.description)
-      expect(stored.blocksField?.[0]?.text).toBe('B 4')
+      expect(stored.blocksField?.[0]?.text).toBe(`B ${hookRuns.contended}`)
     } finally {
       cleanup()
     }
@@ -524,7 +530,7 @@ describe('Versions - an update is conditional on the version it read (#133)', ()
     }
   })
 
-  it('#134: a raw write that does NOT bump the revision is not seen (the raw writer contract)', async () => {
+  it('#134: without transactions, a raw write that does NOT bump the revision is not seen (the raw writer contract)', async () => {
     const doc = await createDraft(`${Date.now()}-11`)
     try {
       landInside(draftCollectionSlug, 'rawNoBump', async () => {
@@ -541,8 +547,10 @@ describe('Versions - an update is conditional on the version it read (#133)', ()
 
       // The timestamps did not move and neither did the revision: A's claim held, and A's read
       // description was written back. A raw writer must bump `rev`.
-      expect(hookRuns.rawNoBump).toBe(1)
-      expect(result.description).not.toBe('written raw')
+      // With transactions (#144) the database itself refuses A's write over the row, and A runs
+      // again over the raw write.
+      expect(hookRuns.rawNoBump).toBe(hasTransactions ? 2 : 1)
+      expect(result.description === 'written raw').toBe(hasTransactions)
     } finally {
       cleanup()
     }

@@ -3,6 +3,8 @@ import type { DeleteVersionsArgs } from '../database/types.js'
 import type { SanitizedGlobalConfig } from '../globals/config/types.js'
 import type { Payload, PayloadRequest, Where } from '../types/index.js'
 
+import { isConfirmedAbort } from '../utilities/isConfirmedAbort.js'
+
 type Args = {
   collection?: SanitizedCollectionConfig
   global?: SanitizedGlobalConfig
@@ -81,6 +83,11 @@ export const enforceMaxVersions = async ({
       await payload.db.deleteVersions(deleteVersionsArgs)
     }
   } catch (err) {
+    // Fork #144: the save's transaction is gone, so the save is run again.
+    if (isConfirmedAbort(err)) {
+      throw err
+    }
+
     payload.logger.error(err)
     payload.logger.error(
       `There was an error cleaning up old versions for the ${entityType} ${slug}`,

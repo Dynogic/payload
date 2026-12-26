@@ -59,7 +59,11 @@ import { formElementProps } from './formElementProps.js'
 import { initContextState } from './initContextState.js'
 import { serverErrorToast } from './offScreenFieldErrors.js'
 import { hasStandingServerErrors } from './standingServerErrors.js'
-import { responseSubmitFailureMessage, thrownSubmitFailureMessage } from './submitFailureMessage.js'
+import {
+  canSubmitAgainUnchanged,
+  responseSubmitFailureMessage,
+  thrownSubmitFailureMessage,
+} from './submitFailureMessage.js'
 
 const baseClass = 'form'
 
@@ -526,9 +530,12 @@ export const Form: React.FC<FormProps> = (props) => {
           // When there was an error submitting a draft,
           // set the form state to unsubmitted, to not trigger visible form validation on changes after the failed submit.
           // Also keep the form as modified so the save button remains enabled for retry.
-          if (overridesFromArgs['_status'] === 'draft') {
+          // Fork #144: so does any save that may succeed when it is sent again as it is.
+          if (overridesFromArgs['_status'] === 'draft' || canSubmitAgainUnchanged(res.status)) {
             setModified(true)
+          }
 
+          if (overridesFromArgs['_status'] === 'draft') {
             if (!validateDrafts) {
               // Fork #120: an error still standing stays visible.
               setSubmitted(hasStandingServerErrors(contextRef.current.fields))

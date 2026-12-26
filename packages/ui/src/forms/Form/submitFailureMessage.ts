@@ -74,3 +74,10 @@ export const responseSubmitFailureMessage = ({
 
   return typeof message === 'string' && message.trim() ? message : t('error:couldNotSave')
 }
+
+/**
+ * Fork #144: whether the same submit may succeed when it is sent again unchanged: another save
+ * held the document (409), or the server failed (5xx). The form then stays modified, so its Save
+ * button works. After any other refusal the person changes something first.
+ */
+export const canSubmitAgainUnchanged = (status: number): boolean => status === 409 || status >= 500

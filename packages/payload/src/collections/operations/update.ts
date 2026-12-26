@@ -41,6 +41,7 @@ import { appendNonTrashedFilter } from '../../utilities/appendNonTrashedFilter.j
 import { commitTransaction } from '../../utilities/commitTransaction.js'
 import { hasDraftsEnabled, hasLocalizeStatusEnabled } from '../../utilities/getVersionsConfig.js'
 import { initTransaction } from '../../utilities/initTransaction.js'
+import { isConfirmedAbort } from '../../utilities/isConfirmedAbort.js'
 import { isErrorPublic } from '../../utilities/isErrorPublic.js'
 import { isolateObjectProperty } from '../../utilities/isolateObjectProperty.js'
 import { killTransaction } from '../../utilities/killTransaction.js'
@@ -61,7 +62,8 @@ import { buildAfterOperation } from './utilities/buildAfterOperation.js'
 import { buildBeforeOperation } from './utilities/buildBeforeOperation.js'
 import { copyDataWithFreshRowIDs } from './utilities/copyDataWithFreshRowIDs.js'
 import { sanitizeSortQuery } from './utilities/sanitizeSortQuery.js'
-import { updateDocument, VersionConflictRetries } from './utilities/update.js'
+import { createSaveRetry, restoreContext } from './utilities/saveRetry.js'
+import { updateDocument } from './utilities/update.js'
 
 export type Arguments<TSlug extends CollectionSlug> = {
   autosave?: boolean
@@ -119,7 +121,7 @@ export const updateOperation = async <
   }
 
   try {
-    const shouldCommit = !args.disableTransaction && (await initTransaction(args.req))
+    let shouldCommit = !args.disableTransaction && (await initTransaction(args.req))
 
     if (args.collection.config.upload && !args.overrideAccess) {
       const { objectKey, prefix } = getUploadDestination({ data: args.data, file: args.req.file })
@@ -296,16 +298,14 @@ export const updateOperation = async <
       sort,
     })
 
-    let docs
-
     // Fork #133: a document read from its latest version is written only while that version is
     // still the latest (`claimLatestVersion`), and read again and re-run when it is not.
     const readFromLatestVersion =
       hasDraftsEnabled(collectionConfig) && (shouldSaveDraft || isTrashAttempt)
 
-    if (readFromLatestVersion) {
-      const versionsWhere = appendVersionToQueryKey(fullWhere)
+    const versionsWhere = readFromLatestVersion ? appendVersionToQueryKey(fullWhere) : undefined
 
+    if (versionsWhere) {
       await validateQueryPaths({
         collectionConfig: collection.config,
         overrideAccess: overrideAccess!,
@@ -313,19 +313,23 @@ export const updateOperation = async <
         versionFields: buildVersionCollectionFields(payload.config, collection.config, true),
         where: appendVersionToQueryKey(where),
       })
+    }
 
-      const query = await payload.db.queryDrafts<DataFromCollectionSlug<TSlug>>({
-        collection: collectionConfig.slug,
-        limit,
-        locale: locale!,
-        pagination: false,
-        req,
-        sort: getQueryDraftsSort({ collectionConfig, sort }),
-        where: versionsWhere,
-      })
+    const readDocs = async () => {
+      if (versionsWhere) {
+        const query = await payload.db.queryDrafts<DataFromCollectionSlug<TSlug>>({
+          collection: collectionConfig.slug,
+          limit,
+          locale: locale!,
+          pagination: false,
+          req,
+          sort: getQueryDraftsSort({ collectionConfig, sort }),
+          where: versionsWhere,
+        })
 
-      docs = query.docs
-    } else {
+        return query.docs
+      }
+
       const query = await payload.db.find({
         collection: collectionConfig.slug,
         limit,
@@ -336,8 +340,10 @@ export const updateOperation = async <
         where: fullWhere,
       })
 
-      docs = query.docs
+      return query.docs
     }
+
+    let docs = await readDocs()
 
     const sharedGeneratedFileData =
       !collectionConfig.upload || (overrideAccess && Boolean(req.file))
@@ -353,6 +359,13 @@ export const updateOperation = async <
         : null
 
     const errors: BulkOperationResult<TSlug, TSelect>['errors'] = []
+
+    // Fork #144: the database refused the transaction all these documents share.
+    let refused = false
+    // The own write of one of them is done: the bulk update is never run again.
+    let written = false
+    // One of them stores or replaces bytes: the bulk update is never run again.
+    let carriesFile = Boolean(req.file)
 
     const processDocument = async (readDoc: (typeof docs)[number]) => {
       const { id } = readDoc
@@ -412,7 +425,11 @@ export const updateOperation = async <
           docWithLocales = await readLatest()
         }
 
-        for (let attempt = 0; ; attempt++) {
+        const waitToRunAgain = createSaveRetry()
+
+        for (;;) {
+          let documentCarriesFile = Boolean(req.file)
+
           try {
             const generatedFileData =
               sharedGeneratedFileData ??
@@ -436,6 +453,9 @@ export const updateOperation = async <
                 req: documentReq,
                 throwOnMissingFile: false,
               }))
+
+            documentCarriesFile ||= generatedFileData.files.length > 0
+            carriesFile ||= documentCarriesFile
 
             const select = sanitizeSelect({
               fields: collectionConfig.flattenedFields,
@@ -464,6 +484,9 @@ export const updateOperation = async <
               fallbackLocale: fallbackLocale!,
               filesToUpload: generatedFileData.files,
               locale: locale!,
+              onWritten: () => {
+                written = true
+              },
               overrideAccess: overrideAccess!,
               overrideLock: overrideLock!,
               payload,
@@ -480,9 +503,10 @@ export const updateOperation = async <
             if (!(error instanceof VersionClaimLost)) {
               throw error
             }
-            // A request carrying a file is never re-run (its file was processed for the first read).
-            if (attempt >= VersionConflictRetries || req.file) {
-              throw new VersionConflict()
+            // An update with a file is never run again: its bytes were processed, stored or
+            // replaced for the first read.
+            if (documentCarriesFile || !(await waitToRunAgain())) {
+              throw new VersionConflict(req.t)
             }
             docWithLocales = await readLatest()
           }
@@ -503,6 +527,7 @@ export const updateOperation = async <
         return updatedDoc
       } catch (error) {
         const isPublic = error instanceof Error ? isErrorPublic(error, config) : false
+        refused ||= isConfirmedAbort(error)
 
         if (req.payload.db.bulkOperationsSingleTransaction) {
           await killTransaction(req)
@@ -529,14 +554,38 @@ export const updateOperation = async <
     const processSequentially =
       req.payload.db.bulkOperationsSingleTransaction ||
       Boolean(collectionConfig.upload && !overrideAccess && req.file)
+    const contextAtRead = { ...req.context }
+    const waitToRunAllAgain = createSaveRetry()
     let awaitedDocs: (DataFromCollectionSlug<TSlug> | null)[]
-    if (processSequentially) {
-      awaitedDocs = []
-      for (const doc of docs) {
-        awaitedDocs.push(await processDocument(doc))
+
+    for (;;) {
+      if (processSequentially) {
+        awaitedDocs = []
+        for (const doc of docs) {
+          awaitedDocs.push(await processDocument(doc))
+        }
+      } else {
+        awaitedDocs = await Promise.all(docs.map(processDocument))
       }
-    } else {
-      awaitedDocs = await Promise.all(docs.map(processDocument))
+
+      // Fork #144: the documents share this operation's transaction, so a refusal undoes them all
+      // and all run again from the read, but only while the own write of none is done. With
+      // `bulkOperationsSingleTransaction` each has its own transaction and fails alone.
+      if (!refused || written || !shouldCommit || req.payload.db.bulkOperationsSingleTransaction) {
+        break
+      }
+
+      await killTransaction(req)
+
+      if (carriesFile || !(await waitToRunAllAgain())) {
+        throw new VersionConflict(req.t)
+      }
+
+      restoreContext(req.context, contextAtRead)
+      shouldCommit = await initTransaction(req)
+      errors.length = 0
+      refused = false
+      docs = await readDocs()
     }
 
     await unlinkTempFiles({

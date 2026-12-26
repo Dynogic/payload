@@ -33,6 +33,7 @@ import { appendNonTrashedFilter } from '../../utilities/appendNonTrashedFilter.j
 import { commitTransaction } from '../../utilities/commitTransaction.js'
 import { hasLocalizeStatusEnabled } from '../../utilities/getVersionsConfig.js'
 import { initTransaction } from '../../utilities/initTransaction.js'
+import { isConfirmedAbort } from '../../utilities/isConfirmedAbort.js'
 import { killTransaction } from '../../utilities/killTransaction.js'
 import { sanitizeSelect } from '../../utilities/sanitizeSelect.js'
 import {
@@ -45,7 +46,8 @@ import { VersionClaimLost } from '../../versions/claimLatestVersion.js'
 import { getLatestCollectionVersion } from '../../versions/getLatestCollectionVersion.js'
 import { buildAfterOperation } from './utilities/buildAfterOperation.js'
 import { buildBeforeOperation } from './utilities/buildBeforeOperation.js'
-import { updateDocument, VersionConflictRetries } from './utilities/update.js'
+import { createSaveRetry, restoreContext } from './utilities/saveRetry.js'
+import { updateDocument } from './utilities/update.js'
 
 export type Arguments<TSlug extends CollectionSlug> = {
   autosave?: boolean
@@ -77,7 +79,7 @@ export const updateByIDOperation = async <
   let args = incomingArgs
 
   try {
-    const shouldCommit = !args.disableTransaction && (await initTransaction(args.req))
+    let shouldCommit = !args.disableTransaction && (await initTransaction(args.req))
 
     if (args.collection.config.upload && !args.overrideAccess) {
       const { objectKey, prefix } = getUploadDestination({ data: args.data, file: args.req.file })
@@ -244,9 +246,14 @@ export const updateByIDOperation = async <
       select: incomingSelect,
     })
 
-    // Fork #133: the write is conditional on the version read here. When a newer version was
-    // stored in between, the update runs again from this read, over the fresh stored copy, with
-    // the data and the `req.context` it started with.
+    // The update's own write is done: it is never run again.
+    let written = false
+    // The update stores or replaces bytes: it is never run again.
+    let carriesFile = Boolean(req.file)
+
+    // Fork #133: the write is conditional on the copy read here. When another writer got in
+    // between, the update runs again from this read, over the fresh stored copy, with the data and
+    // the `req.context` it started with.
     const readAndUpdate = async (): Promise<TransformCollectionWithSelect<TSlug, TSelect>> => {
       const docWithLocales = await getLatestCollectionVersion<
         RequiredDataFromCollectionSlug<TSlug> & TypeWithID
@@ -295,6 +302,8 @@ export const updateByIDOperation = async <
         throwOnMissingFile: false,
       })
 
+      carriesFile ||= filesToUpload.length > 0
+
       // ///////////////////////////////////////////////
       // Update document, runs all document level hooks
       // ///////////////////////////////////////////////
@@ -312,6 +321,9 @@ export const updateByIDOperation = async <
         fallbackLocale: fallbackLocale!,
         filesToUpload,
         locale: locale!,
+        onWritten: () => {
+          written = true
+        },
         overrideAccess: overrideAccess!,
         overrideLock: overrideLock!,
         payload,
@@ -327,30 +339,39 @@ export const updateByIDOperation = async <
 
     const incomingData = data
     const contextAtRead = { ...req.context }
+    const waitToRunAgain = createSaveRetry()
     let result!: TransformCollectionWithSelect<TSlug, TSelect>
 
-    for (let attempt = 0; ; attempt++) {
-      if (attempt > 0) {
-        for (const key of Object.keys(req.context)) {
-          if (!(key in contextAtRead)) {
-            delete req.context[key]
-          }
-        }
-        Object.assign(req.context, contextAtRead)
-      }
-
+    for (;;) {
       data = incomingData
 
       try {
         result = await readAndUpdate()
         break
       } catch (error) {
-        if (!(error instanceof VersionClaimLost)) {
+        // Fork #144: the database refused the transaction this update opened, before its own write
+        // was done. Inside another operation's transaction the refusal goes up to its owner.
+        const isRefused = shouldCommit && !written && isConfirmedAbort(error)
+
+        if (!isRefused && !(error instanceof VersionClaimLost)) {
           throw error
         }
-        // A request carrying a file is never re-run (its file was processed for the first read).
-        if (attempt >= VersionConflictRetries || req.file) {
-          throw new VersionConflict()
+
+        // Nothing the lost run wrote through this request may stay, its jobs included.
+        if (shouldCommit) {
+          await killTransaction(req)
+        }
+
+        // An update with a file is never run again: its bytes were processed, stored or replaced
+        // for the first read.
+        if (carriesFile || !(await waitToRunAgain())) {
+          throw new VersionConflict(req.t)
+        }
+
+        restoreContext(req.context, contextAtRead)
+
+        if (shouldCommit) {
+          shouldCommit = await initTransaction(req)
         }
       }
     }
