@@ -24,6 +24,11 @@ type Args = {
   acceptValues?: AcceptValues
   currentState?: FormState
   incomingState: FormState
+  /**
+   * Fork #146: the fields as they were when the request was sent. With it, an autosave's answer never
+   * overwrites a field changed since.
+   */
+  sentState?: FormState
 }
 
 /**
@@ -85,6 +90,7 @@ export const mergeServerFormState = ({
   acceptValues,
   currentState = {},
   incomingState,
+  sentState,
 }: Args): FormState => {
   const newState = { ...currentState }
 
@@ -98,6 +104,10 @@ export const mergeServerFormState = ({
      * Otherwise:
      *   a. accept all values when explicitly requested, e.g. on submit
      *   b. only accept values for unmodified fields, e.g. on autosave
+     *
+     * Fork #146: `isModified` marks only the field changed LAST, so two fields changed while a save
+     * is on its way left the first one open to its answer. A field that no longer holds the value
+     * the save was sent with never takes the value from that save's answer.
      */
     let shouldAcceptValue =
       incomingField.addedByServer ||
@@ -106,7 +116,8 @@ export const mergeServerFormState = ({
         acceptValues !== null &&
         // Note: Must be explicitly `false`, allow `null` or `undefined` to mean true
         acceptValues.overrideLocalChanges === false &&
-        !currentState[path]?.isModified)
+        !currentState[path]?.isModified &&
+        (!sentState || dequal(currentState[path]?.value, sentState[path]?.value)))
 
     /**
      * For array row fields, verify the row IDs match at the given index before accepting

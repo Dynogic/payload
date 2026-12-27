@@ -341,7 +341,10 @@ export const Form: React.FC<FormProps> = (props) => {
         await wait(100)
       }
 
-      const data = reduceFieldsToValues(contextRef.current.fields, true)
+      // Fork #146: what this save is sent with. Its answer is held against it below.
+      const sentState = contextRef.current.fields
+
+      const data = reduceFieldsToValues(sentState, true)
 
       const serializableFormState = deepCopyObjectSimpleWithoutReactComponents(
         contextRef.current.fields,
@@ -505,6 +508,7 @@ export const Form: React.FC<FormProps> = (props) => {
                 type: 'MERGE_SERVER_STATE',
                 acceptValues,
                 prevStateRef: prevFormState,
+                sentState,
                 serverState: newFormState,
               })
             }

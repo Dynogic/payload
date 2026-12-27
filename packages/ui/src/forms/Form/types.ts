@@ -202,6 +202,8 @@ export type ADD_ROW = {
 export type MERGE_SERVER_STATE = {
   acceptValues?: AcceptValues
   prevStateRef: React.RefObject<FormState>
+  /** Fork #146: the fields as the request was sent with them. */
+  sentState?: FormState
   serverState: FormState
   type: 'MERGE_SERVER_STATE'
 }
